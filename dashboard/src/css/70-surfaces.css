@@ -1,0 +1,77 @@
+/* Plochy: sivá stránka, biele panely. Panel drží svoj obsah pohromade, takže sa sekcie nezlievajú. */
+:root { --page: #F0F1EE; --info: #3D5B7C; }
+@media (prefers-color-scheme: dark) { :root { --page: #0B0D0F; --info: #9DB5D1; } }
+body { background: var(--page); }
+.rail, .top { background: var(--sheet); }
+.shell-head { background: var(--page); }
+.demo-banner { background: var(--page); }
+
+/* bočné menu: aktívna položka nesie akcent */
+.rail-items { gap: 2px; }
+.rail-i { border-bottom: 0; border-radius: var(--radius); }
+.rail-i.on { background: var(--accent-wash); color: var(--accent-ink); }
+.rail-i.on::before { width: 3px; background: var(--accent); }
+.rail-i.on .nb { color: var(--accent-ink); }
+
+/* panel */
+.card { background: var(--sheet); border: 1px solid var(--rule); padding: 0 20px; }
+.card-h { min-height: 56px; }
+.card-h h2, .card-h h3 { font-size: 1.125rem; }
+.card .li { margin-inline: -20px; padding-inline: 20px; }
+.card > .card-b.p0 .tbl { margin-inline: -20px; max-width: calc(100% + 40px); }
+.card > .card-b.p0 .tbl th:first-child, .card > .card-b.p0 .tbl td:first-child { padding-left: 20px; }
+.card > .card-b.p0 .tbl th:last-child, .card > .card-b.p0 .tbl td:last-child { padding-right: 20px; }
+.card > .card-b.p0 .tbl thead th { background: var(--page); border-bottom-color: var(--rule); }
+.card > .card-b.p0 .tbl tbody tr:last-child td { border-bottom: 0; }
+
+/* hlavné čísla: samostatné dlaždice, zárobok má akcentovú linku */
+.figures { gap: 12px; border: 0; }
+.figures > .kpi, .figures > .kpi:first-child, .figures > .kpi:nth-child(n) { background: var(--sheet); border: 1px solid var(--rule); border-top: 3px solid var(--rule-2); padding: 14px 18px 16px; }
+.figures > .kpi:first-child { border-top-color: var(--accent); }
+.figures > .kpi:first-child .kpi-v { color: var(--accent-ink); }
+.figures .kpi:has(.prog) { padding-bottom: 22px; }
+.figures .prog { inset: auto 18px 10px; height: 4px; }
+.kpi-l { font-weight: 500; }
+.figures + .grid, .overview-pair + .overview-pair { margin-top: 24px; }
+.overview-pair { gap: 24px; }
+
+/* stavové štítky: podfarbené, farba podľa toho, čo stav od teba chce */
+.bdg { align-items: center; padding: 3px 8px 3px 7px; border-radius: var(--radius); font-weight: 600; white-space: nowrap;
+  background: color-mix(in srgb, var(--marker, var(--ink-2)) 12%, var(--sheet));
+  color: color-mix(in srgb, var(--marker, var(--ink-2)) 78%, var(--ink)); }
+.bdg::before { align-self: center; }
+.bdg.info { --marker: var(--info); } .bdg.live { --marker: var(--accent); color: var(--accent-ink); } .bdg.mute { --marker: var(--ink-2); }
+.bdg.plain { background: none; padding: 0; color: var(--ink); }
+.li .bdg { flex: none; margin-inline-start: auto; }
+
+/* riadky zoznamu */
+.li { padding-block: 14px; }
+.queue-price { font-size: 1.125rem; font-weight: 650; }
+
+@media (max-width: 1180px) { .figures-earnings > .kpi:nth-child(n+5) { border-top: 3px solid var(--rule-2); } }
+@media (max-width: 720px) {
+  .figures { gap: 8px; }
+  .figures > .kpi, .figures > .kpi:nth-child(n) { padding: 12px 14px 14px; }
+  .figures > .kpi:has(.prog) { padding-bottom: 22px; }
+  .card { padding: 0 16px; }
+  .card .li { margin-inline: -16px; padding-inline: 16px; }
+  .card > .card-b.p0 .tbl { margin-inline: -16px; max-width: calc(100% + 32px); }
+  .card > .card-b.p0 .tbl th:first-child, .card > .card-b.p0 .tbl td:first-child { padding-left: 16px; }
+  .card > .card-b.p0 .tbl th:last-child, .card > .card-b.p0 .tbl td:last-child { padding-right: 16px; }
+}
+/* hlavná séria grafu = zarobené peniaze, preto akcent */
+.sw-legend .sw-main { background: var(--accent-edge); }
+/* fokus: o odtieň tmavší akcent drží kontrast 3:1 aj na sivej a na podfarbenej položke menu */
+:focus-visible, .inp:focus { outline-color: var(--accent-edge); }
+.rail-i:focus-visible, .tab:focus-visible, .tbl tr.clk:focus-visible { outline-offset: -3px; }
+/* samostatné číslo mimo radu dlaždíc */
+.grid.c2 > .kpi { background: var(--sheet); border: 1px solid var(--rule); border-top: 3px solid var(--rule-2); padding: 14px 18px 16px; }
+/* úvodné poznámky stoja na paneli, nie na sivej */
+.view > .stack > .note:where(:not(.ok, .warn, .bad)) { background: var(--sheet); }
+@media (prefers-color-scheme: dark) {
+  .drawer { border-inline-start: 1px solid var(--rule-2); }
+  .modal { border: 1px solid var(--rule-2); }
+}
+
+/* Task header: when no action is possible, say why instead of showing greyed buttons. */
+.act-idle { align-self: center; margin-right: 4px; font-size: .875rem; color: var(--mute); }

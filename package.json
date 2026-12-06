@@ -1,0 +1,21 @@
+{
+  "name": "offpeak-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "cross-spawn": "^8.0.0",
+    "yaml": "^2.9.1"
+  },
+  "license": "FSL-1.1-ALv2",
+  "bin": {
+    "offpeak": "src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "dashboard:build": "node dashboard/build.mjs"
+  }
+}

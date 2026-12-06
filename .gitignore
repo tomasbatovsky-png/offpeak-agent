@@ -1,0 +1,12 @@
+node_modules/
+.offpeak/
+.sparework/
+config/offpeak.yml
+config/sparework.yml
+*.log
+.env
+dashboard/dist/
+dashboard/_ref/
+*.dmp
+.offpeak-export-manifest.json
+.offpeak-export-tmp/

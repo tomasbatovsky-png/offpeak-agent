@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "acceptanceCriteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "criterion": {
+            "type": "string"
+          },
+          "howToVerify": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "criterion",
+          "howToVerify"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "needsWeb": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "steps",
+    "deliverables",
+    "acceptanceCriteria",
+    "needsWeb"
+  ],
+  "additionalProperties": false
+}

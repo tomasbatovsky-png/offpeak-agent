@@ -1,0 +1,64 @@
+github:
+  repo: "OWNER/offpeak-tasks"
+  ghCommand: gh
+workspace:
+  root: "D:/offpeak-work"
+  retentionDays: 7
+hub:
+  url: ""
+  tokenEnv: OFFPEAK_HUB_TOKEN
+  termsVersion: ""  # After reading the seller terms, set the accepted version to enable new claims.
+runner:
+  maxTasksPerPass: 1
+  maxFixRounds: 2
+  agentTimeoutMinutes: 40
+  triageIgnoresWindows: true
+  dryRun: false
+  autoDeliver: {enabled: true, minConfidence: 0.85}
+  budget:
+    maxAgentCallsPerTask: 12
+    maxAgentMinutesPerTask: 120
+    maxAgentCallsPerDay: 60
+pricing:
+  apiRates:
+    default: {input: 8, cachedInput: 0.40, output: 40}
+    gpt-6.2-astra: {input: 8, cachedInput: 0.40, output: 40}
+  currency: EUR
+  sizes: { S: 19, M: 49, L: 119 }
+  rushMultiplier: 1.5
+  autoApproveFromCredit: true
+  creditPacks: [{pay: 100, credit: 110}, {pay: 250, credit: 285}, {pay: 500, credit: 600}]
+subscriptions:
+  codex: {monthly: 0}
+  claude: {monthly: 0}
+policy:
+  maxTaskChars: 20000
+  blockedPatterns:
+    - '\b(password|heslo|login credentials|prihlasovacie udaje)\b.*\b(share|zdiel|send|posl)'
+    - '\b(ddos|ransomware|keylogger|phishing kit)\b'
+    - '\b(credit card dump|carding)\b'
+providers:
+  codex:
+    enabled: true
+    command: codex
+    model: ""
+    effort: {triage: low, plan: medium, execute: medium, verify: high, probe: low}
+    extraArgs: []
+    maxTasksPerWindow: 20
+    windows:
+      - { days: [fri, sat, sun], from: "00:00", to: "23:59" }
+      - { lastDaysOfMonth: 3 }
+  claude:
+    enabled: true
+    command: claude
+    model: opus
+    extraArgs: []
+    maxTasksPerWindow: 20
+    windows:
+      - { days: [fri, sat, sun], from: "00:00", to: "23:59" }
+      - { lastDaysOfMonth: 3 }
+roles:
+  triage: [codex, claude]
+  plan: [claude, codex]
+  execute: [codex, claude]
+  verify: [claude, codex]

@@ -1,0 +1,78 @@
+import { spawn } from 'cross-spawn';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** Windows treats environment names case-insensitively, including in child processes. */
+export function withoutEnv(env, ...names) {
+  const excluded = names.map(name => name.toUpperCase());
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !excluded.includes(name.toUpperCase())));
+}
+
+/** The hub bearer is reserved for the bridge, including when its variable name is customized. */
+export function childEnv(cfg, env = process.env, ...otherSecrets) {
+  return withoutEnv(env, cfg.hub?.tokenEnv ?? 'OFFPEAK_HUB_TOKEN', ...otherSecrets);
+}
+
+// cross-spawn searches the child's cwd first on Windows. Resolve the owner's
+// executable before entering a directory containing model-generated files.
+function executable(cmd, env) {
+  if (path.basename(cmd) !== cmd) return path.resolve(cmd);
+  const search = Object.entries(env ?? process.env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
+  const extensions = process.platform === 'win32' && !path.extname(cmd)
+    ? (env?.PATHEXT ?? process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean) : [''];
+  for (const entry of search.split(path.delimiter)) {
+    const dir = entry.replace(/^"|"$/g, '');
+    if (!path.isAbsolute(dir)) continue;
+    for (const ext of extensions) {
+      const file = path.join(dir, cmd + ext);
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      try { fs.accessSync(file, fs.constants.X_OK); return fs.realpathSync.native(file); }
+      catch { /* try the next executable */ }
+    }
+  }
+  throw new Error('Command not found on PATH: ' + cmd);
+}
+
+/** Execute a trusted command with separate argv and stdin. A process failure is a nonzero result.
+ * @param {string} cmd @param {string[]} args
+ * @param {{input?:string,cwd?:string,timeoutMs?:number,env?:object}} options
+ */
+export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env } = {}, spawnChild = spawn, platform = process.platform) {
+  return new Promise(resolve => {
+    let child, timer, timedOut = false;
+    const stdout = [], stderr = [];
+    function finish(code, diagnostic = '') {
+      clearTimeout(timer);
+      if (timedOut) diagnostic = 'Process timeout';
+      resolve({ code: timedOut ? 1 : code ?? 1, stdout: Buffer.concat(stdout).toString(),
+        ...(timedOut && { timedOut: true }), stderr: [Buffer.concat(stderr).toString(), diagnostic].filter(Boolean).join('\n') });
+    }
+    try {
+      const program = executable(cmd, env);
+      const childEnv = process.platform === 'win32' ? { ...(env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' } : env;
+      child = spawnChild(program, args, { cwd, env: childEnv, shell: false, windowsHide: true, stdio: 'pipe' });
+      child.stdout.on('data', chunk => stdout.push(chunk));
+      child.stderr.on('data', chunk => stderr.push(chunk));
+      child.once('error', err => finish(1, err.message));
+      child.once('close', code => finish(code));
+      child.stdin.on('error', err => {
+        if (err.code !== 'EPIPE' && err.code !== 'EOF') stderr.push(Buffer.from(err.message));
+      });
+      if (timeoutMs > 0) timer = setTimeout(() => {
+        timedOut = true;
+        if (platform === 'win32' && Number.isInteger(child.pid)) {
+          try {
+            const killer = spawnChild(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
+              ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+            killer.once('error', () => { child.kill('SIGKILL'); finish(1); });
+            killer.once('close', code => { if (code !== 0) child.kill('SIGKILL'); finish(1); });
+            return;
+          } catch { /* Fall back to the provider process if taskkill could not start. */ }
+        }
+        child.kill('SIGKILL');
+        finish(1);
+      }, timeoutMs);
+      child.stdin.end(input);
+    } catch (err) { finish(1, err.message); }
+  });
+}

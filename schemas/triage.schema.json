@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "needs_info",
+        "reject"
+      ]
+    },
+    "language": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "code",
+        "document",
+        "research",
+        "data",
+        "other"
+      ]
+    },
+    "size": {
+      "type": "string",
+      "enum": [
+        "S",
+        "M",
+        "L"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "acceptanceCriteria": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "rejectReason": {
+      "type": "string"
+    },
+    "needsWeb": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "decision",
+    "language",
+    "type",
+    "size",
+    "summary",
+    "acceptanceCriteria",
+    "questions",
+    "rejectReason",
+    "needsWeb"
+  ],
+  "additionalProperties": false
+}

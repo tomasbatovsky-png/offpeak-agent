@@ -1,0 +1,63 @@
+/* Vrstva nad stránkou. Čokoľvek, čo sa má „vynoriť", sa vynorí tu a rozloženie stránky pod tým zostane bez zmeny. */
+.scrim { position: fixed; inset: 0px 0 0 0; z-index: 70; background: var(--scrim); opacity: 0; transition: opacity var(--t-3) var(--ease); }
+.scrim.on { opacity: 1; }
+.drawer { position: fixed; top: 0px; right: 0; bottom: 0; z-index: 71; width: min(520px, 100vw); display: flex; flex-direction: column; background: var(--sheet); box-shadow: var(--overlay-shadow); transform: translateX(104%); transition: transform var(--t-4) var(--ease); }
+.drawer.lg { width: min(680px, 100vw); } .drawer.xl { width: min(880px, 100vw); } .drawer.sm { width: min(420px, 100vw); }
+.drawer.on { transform: none; }
+.ov-h { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--rule); flex: none; }
+.ov-h .ov-t { min-width: 0; flex: 1 1 0; }
+.ov-h h2 { font-size: 18px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; }
+.ov-h p { font-size: .9375rem; color: var(--mute); margin-top: 3px; }
+.ov-x { width: 34px; height: 34px; border-radius: var(--radius); display: grid; place-items: center; color: var(--mute); flex: none; transition: transform var(--t-3) var(--spring); }
+.ov-x:hover { background: var(--fill); color: var(--ink); }
+.ov-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; scrollbar-width: thin; scrollbar-color: var(--rule-2) transparent; }
+.ov-b.p0 { padding: 0; }
+/* pätička panela aj okna je pevná: tlačidlá v nej držia miesto, nech sa telo mení akokoľvek */
+.ov-f { display: flex; align-items: center; gap: 10px; min-height: 66px; padding: 12px 20px; border-top: 1px solid var(--rule); background: var(--fill); flex: none; }
+.ov-f .slot { flex: 1 1 0; min-width: 0; font-size: 12.5px; color: var(--mute); }
+.modal-w { position: fixed; inset: 0px 0 0 0; z-index: 72; display: grid; place-items: center; padding: 24px; pointer-events: none; }
+.modal { pointer-events: auto; width: min(560px, 100%); max-height: min(86vh, 860px); display: flex; flex-direction: column; background: var(--sheet); border-radius: var(--radius); box-shadow: var(--overlay-shadow); opacity: 0; transform: translateY(14px) scale(.965); transition: opacity var(--t-3) var(--ease), transform var(--t-4) var(--ease); }
+.modal.sm { width: min(430px, 100%); } .modal.lg { width: min(780px, 100%); } .modal.xl { width: min(1040px, 100%); }
+.modal.on { opacity: 1; transform: none; }
+.modal .ov-f { border-radius: 0 0 var(--radius) var(--radius); }
+/* bublina ukotvená k tlačidlu: tlačidlo zostáva, bublina sa vynorí vedľa neho */
+.pop { position: fixed; z-index: 80; min-width: 200px; max-width: min(380px, calc(100vw - 16px)); background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: var(--overlay-shadow); opacity: 0; transform: scale(.94) translateY(-4px); transform-origin: var(--ox, 50%) var(--oy, 0%); transition: opacity var(--t-2) var(--ease), transform var(--t-3) var(--spring); }
+.pop.on { opacity: 1; transform: none; }
+.pop-b { padding: 14px; }
+.menu { padding: 6px; display: flex; flex-direction: column; gap: 1px; min-width: 220px; }
+.menu-i { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 7px 10px; border-radius: var(--radius); font-size: 13.5px; font-weight: 600; color: var(--ink);  }
+.menu-i:hover, .menu-i:focus-visible { background: var(--fill); color: var(--ink); text-decoration: none; }
+.menu-i svg { color: var(--mute); } .menu-i:hover svg { color: var(--ink-2); }
+.menu-i small { display: block; font-size: 12px; font-weight: 500; color: var(--mute); }
+.menu-i.bad { color: var(--bad); } .menu-i.bad svg { color: var(--bad); } .menu-i.bad:hover { background: var(--bad-bg); color: var(--bad); }
+.menu-i.on { background: var(--fill); color: var(--ink); }
+.menu-i .mk { margin-left: auto; color: var(--ink-2); }
+.menu-sep { height: 1px; margin: 5px 4px; background: var(--rule); }
+.menu-h { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--mute); }
+.conf { padding: 16px; width: 320px; max-width: 100%; }
+.conf b { display: block; font-size: 14.5px; font-weight: 800; }
+.conf p { font-size: .9375rem; color: var(--mute); margin-top: 4px; }
+.conf .row { margin-top: 14px; }
+/* oznámenia vľavo dole nad stránkou */
+.toasts { position: fixed; left: calc(var(--rail-w) + 24px); bottom: 24px; z-index: 90; display: flex; flex-direction: column-reverse; gap: 10px; pointer-events: none; max-width: min(440px, calc(100vw - 32px)); }
+.toast { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 10px 14px 10px 12px; border-radius: var(--radius); background: var(--sheet); border: 1px solid var(--rule-2); color: var(--ink); font-size: .9375rem; font-weight: 600; box-shadow: var(--overlay-shadow); overflow: hidden; animation: toastIn var(--t-4) var(--spring) both; }
+.toast.out { animation: toastOut var(--t-3) var(--ease-in) both; }
+.toast .ti { width: 26px; height: 26px; border-radius: var(--radius); display: grid; place-items: center; background: var(--ink-2); color: var(--rule); flex: none; }
+.toast.ok .ti { background: var(--ok-bg); color: var(--ok); }
+.toast.bad .ti { background: var(--bad-bg); color: var(--bad); }
+.toast.warn .ti { background: var(--warn-bg); color: var(--warn); }
+.toast .tx { min-width: 0; flex: 1 1 0; }
+.toast .tx small { display: block; font-weight: 500; font-size: 12px; color: var(--ink-2); }
+.toast .ta { height: 30px; padding: 0 10px; border-radius: var(--radius); color: var(--ink); font-weight: 600; font-size: 12.5px; flex: none; }
+.toast .ta:hover { background: var(--fill); }
+.toast::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--rule-2); transform-origin: left; animation: toastBar var(--life, 4200ms) linear both; }
+/* nápoveda nad prvkom: atribút data-tip */
+[data-tip] { position: relative; }
+[data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 85; padding: 5px 9px; border-radius: var(--radius); background: var(--ink); color: var(--sheet); font: 600 11.5px/1.35 var(--body); letter-spacing: 0; text-transform: none; white-space: nowrap; pointer-events: none; opacity: 0; transform: translate(-50%, 4px); transition: opacity var(--t-2) var(--ease), transform var(--t-2) var(--ease); }
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
+[data-tip].tip-b::after { bottom: auto; top: calc(100% + 8px); }
+[data-tip].tip-l::after { left: auto; right: 0; transform: translate(0, 4px); } [data-tip].tip-l:hover::after { transform: none; }
+[data-tip].tip-r::after { left: calc(100% + 10px); bottom: 50%; transform: translate(-4px, 50%); } [data-tip].tip-r:hover::after { transform: translate(0, 50%); }
+.modal.mid { height: min(86vh, 560px); } .modal.tall { height: min(86vh, 720px); }
+
+@media (max-width: 960px) { .toasts { left: 16px; bottom: 16px; } .modal-w { padding: 10px; } }
