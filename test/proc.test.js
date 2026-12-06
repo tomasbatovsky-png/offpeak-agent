@@ -50,7 +50,8 @@ test('executable lookup uses the owner PATH independently of the task working di
   const pending = runProcess('provider', [], { cwd, env: { PATH: bin } }, cmd => { actual = cmd; return proc; });
   proc.emit('close', 0);
   assert.equal((await pending).code, 0);
-  assert.equal(actual, path.join(bin, name));
+  // Windows CI temp dirs may be 8.3 short names (RUNNER~1); compare the resolved long paths.
+  assert.equal(fs.realpathSync.native(actual), fs.realpathSync.native(path.join(bin, name)));
 });
 
 test('timeout terminates the process tree on Windows and uses SIGKILL on Unix', async () => {
