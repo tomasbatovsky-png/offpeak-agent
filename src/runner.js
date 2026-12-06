@@ -19,11 +19,11 @@ export async function runOnce(deps, { force = false, only = null } = {}) {
   if (deps.cfg.runner.dryRun) deps = dryRunPorts(deps);
   const { gh, store, cfg, log } = deps;
   const release = store.acquireLock(cfg.runner.agentTimeoutMinutes);
-  let syncError=null;
+  let syncError=null,failedLeases;
   try {
     sweepWorkspaces(deps);
     if (cfg.hub?.url) {
-      try { await syncHub(deps,{claim:only===null}); }
+      try { failedLeases=await syncHub(deps,{claim:only===null}); }
       catch (err) {
         syncError=err;
         if (err instanceof HubEnrollment) throw err;
@@ -42,7 +42,7 @@ export async function runOnce(deps, { force = false, only = null } = {}) {
           const issue = await gh.getIssue(item.number);
           if (stateOf(issue) !== label || issue.state === 'CLOSED') continue;
           const lease=leaseFor(store,issue);
-          if (lease && (lease.status!=='active' || syncError || lease.deadline<=+deps.now())) continue;
+          if (lease && (lease.status!=='active' || syncError || failedLeases?.has(lease.id) || lease.deadline<=+deps.now())) continue;
           const hubId=/^\[hub:([\w-]+)\] /.exec(issue.title)?.[1];
           // A hub issue is worked only under this node's active lease; without one the result could never be delivered.
           if (!lease && hubId) continue;

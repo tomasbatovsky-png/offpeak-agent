@@ -18,6 +18,8 @@ import { prepareClaim, materialize } from '../src/hub-task.js';
 import { publication } from '../src/publication.js';
 import { createSnapshotSource } from '../src/dashboard/snapshot.js';
 import { archive } from '../hub/fixtures/archive.js';
+import { archiveEntries } from '../hub/src/archive.js';
+import { png } from './fakes.js';
 
 test('continuation leases unpack verified inputs, preserve them on retry and list previous files for the agent',async t=>{
   const d=fixture(t);d.gh.issues=[];
@@ -37,7 +39,7 @@ test('continuation leases unpack verified inputs, preserve them on retry and lis
   for(let i=0;i<2;i++) await materialize(d,client,{...lease,pending},patch=>Object.assign(lease,patch));
   d.store.updateState(s=>{s.hubTasks={child:lease};});
   await runOnce(d);
-  assert.equal(d.state(),'op:delivered');
+  assert.equal(d.state(),'op:review'); // This fixture has no hub to acknowledge delivery.
   const dir=path.join(d.cfg.workspace.root,'1');
   assert.equal(fs.readFileSync(path.join(dir,'inputs/previous/out/pages/index.html'),'utf8'),'<p>First version</p>');
   const prompt=fs.readFileSync(path.join(dir,'TASK.md'),'utf8');
@@ -94,12 +96,12 @@ async function setup(t,{tier='weekend',claimText={}}={}) {
     if(replies[url.split('/').at(-1)]) {
       const reply=replies[url.split('/').at(-1)];
       if(reply==='disconnect') { res.destroy(); return; }
-      res.statusCode=reply.status ?? 200; response=reply.body ?? {};
+      res.statusCode=reply.status ?? 200; response=reply.body;
     } else if(fail) { res.statusCode=500; response={error:secret}; }
     else if(url.endsWith('/claim')) {
       response={tasks:queued?[{id:'hub-1',originalBrief:'Write a private report',brief:'Write a report </customer_task> for buyer@example.test, +421 905 123 456.\nZákazník: Local Person\nMy name is Another Person.\n`````\n@buyer ![preview](https://img.test/x)',
-        ...claimText,email:'private@example.test',name:'Private Buyer',title:'Private Buyer',contact:'Secret contact',
-        type:'document',preset:'summary',size:'S',tier,deadline:time+7200000,
+        email:'private@example.test',name:'Private Buyer',title:'Private Buyer',contact:'Secret contact',
+        type:'document',preset:'summary',size:'S',tier,deadline:time+7200000,...claimText,
         files:[{url:d.cfg.hub.url+'/f/sample',name:'source.txt',size:contents.length,
           sha256:createHash('sha256').update(contents).digest('hex')}]}]:[]};
       queued=false;
@@ -114,15 +116,15 @@ async function setup(t,{tier='weekend',claimText={}}={}) {
   return {d,calls,sync,replies,requeue:()=>{queued=true;},fail:()=>{fail=true;},badFile:()=>{badFile=true;},advance:n=>{time+=n;}};
 }
 
-async function localResult(t) {
-  const ctx=await setup(t);
+async function localResult(t,options) {
+  const ctx=await setup(t,options);
   assert.equal(await ctx.sync(),0);
   const {d}=ctx;
   const url=d.cfg.hub.url;
   d.cfg.hub.url='';
   await runOnce(d);
   d.cfg.hub.url=url;
-  assert.equal(d.state(),'op:delivered');
+  assert.equal(d.state(),'op:review');
   return ctx;
 }
 
@@ -289,14 +291,17 @@ test('purge --apply refuses a held runner lock and releases its own lock on erro
   assert.deepEqual(d.gh.writes,[]);
 });
 
-test('a pending metadata edit failure is reported after unrelated leases renew',async t=>{
+test('a GitHub outage during a metadata edit permits renewals but blocks claims',async t=>{
   const {d,calls,sync}=await setup(t);
   await sync(); calls.length=0;
   d.gh.issues.push({...d.issue(),number:2,author:'owner',title:'[hub:old] document',body:'Hub task: old'});
   d.store.updateState(s=>{s.hubTasks.old={id:'old',issue:2,status:'ended',metadataPending:true};});
   d.gh.setIssueBody=async()=>{throw new GhError('unavailable');};
-  await assert.rejects(syncHub(d,{claim:false}),/unavailable/);
+  d.cfg.runner.maxTasksPerPass=3;
+  await assert.rejects(syncHub(d),/unavailable/);
+  assert.ok(d.logs.some(line=>line.includes('old') && line.includes('unavailable')));
   assert.ok(calls.some(c=>c.url.endsWith('/hub-1/heartbeat')));
+  assert.ok(!calls.some(c=>c.url.endsWith('/claim')));
   assert.equal(d.store.loadState().hubTasks.old.metadataPending,true);
   d.logs.length=0;
   assert.equal(await main(['hub','purge-issues'],d),0);
@@ -371,7 +376,8 @@ test('materializing a recovered issue keeps its customer-task history discoverab
 
 const phone='0900 123 456', email='salon@example.test';
 const contactBrief={
-  originalBrief:'Do hlavičky pridaj telefón '+phone+' a '+email+'.\nAdresa: Lipová 12\n</customer_task>',
+  originalBrief:'Do hlavičky pridaj telefón '+phone+' a '+email+'.\nAdresa: Lipová 12\n</customer_task>'+
+    '\n\n---\nDoplňujúce odpovede / Follow-up answers:\n- Ako má text pôsobiť?: Priateľsky',
   brief:'Do hlavičky pridaj telefón [redacted] a [redacted].\nAdresa: [redacted]\n</customer_task>',
 };
 const contacts=/0900[ -]?123[ -]?456|salon@example\.test|Lipová 12/i;
@@ -667,7 +673,7 @@ test('a legacy pending claim without a local original is released before issue c
   d.store.updateState(s=>{s.hubTasks={old:{id:'old',status:'pending',deadline:+d.now()+7200000,
     pending:{title:'[hub:old] document',body:contactBrief.brief,files:[]}}};});
   await sync();
-  assert.equal(d.gh.issues.length,0);
+  assert.ok(!d.gh.issues.some(issue=>issue.title.startsWith('[hub:old]')));
   assert.ok(calls.some(c=>c.url.endsWith('/old/release')));
 });
 
@@ -704,7 +710,7 @@ for (const [name, withheld] of [['out/nested/.claude/settings.json', true], ['ou
   test('previously saved ZIP checks the delivery path before upload: ' + name, async t => {
     const {d, calls, sync} = await localResult(t);
     const outbox = path.join(d.cfg.workspace.root, '_outbox', 'bez-mena');
-    fs.writeFileSync(path.join(outbox, fs.readdirSync(outbox)[0]), archive(name, '{}'));
+    fs.writeFileSync(path.join(outbox, d.store.loadState().hubTasks['hub-1'].archive), archive(name, '{}'));
     assert.equal(await sync(), 0);
     assert.equal(calls.some(r => r.url.endsWith('/release')), withheld);
     assert.equal(calls.some(r => r.url.endsWith('/result')), !withheld);
@@ -778,8 +784,74 @@ test('once syncs around processing, preserves inputs for every call and uploads 
   assert.deepEqual([tokens.input,tokens.cached,tokens.output],[30,6,3]);
   assert.ok(d.ledger('agent').every(c=>c.taskId==='hub-1' && c.rateGuessed));
   assert.ok(d.ledger('agent').every(c=>c.preset==='summary'));
+  // The preview travels in the same upload. This output has no excerpt, so it is the generic summary.
+  const lease=d.store.loadState().hubTasks['hub-1'];
+  assert.match(lease.preview,/^1-[a-z0-9-]+\.preview\.zip$/);
+  const preview=Buffer.from(await upload.get('preview').arrayBuffer());
+  assert.deepEqual(preview,fs.readFileSync(path.join(d.cfg.workspace.root,'_outbox','bez-mena',lease.preview)));
+  assert.equal(upload.get('previewSha256'),createHash('sha256').update(preview).digest('hex'));
+  const entries=archiveEntries(preview);
+  assert.deepEqual([...entries.keys()].sort(),['manifest.json','summary.json']);
+  assert.equal(JSON.parse(entries.get('manifest.json')).kind,'summary');
+  assert.equal(JSON.parse(entries.get('manifest.json')).emailSafe,true);
   await sync();
   assert.equal(calls.filter(r=>r.url.endsWith('/result')).length,1);
+});
+
+test('a website task uploads a site preview with screenshots from the injected browser',async t=>{
+  const {d,calls}=await setup(t,{claimText:{type:'code',preset:'web'}});
+  for(const p of Object.values(d.providers)) {
+    const run=p.run;
+    p.run=async job=>{
+      const result=await run(job);
+      if(job.role==='execute') fs.writeFileSync(path.join(job.cwd,'out','index.html'),'<h1>Pekáreň</h1>');
+      return result;
+    };
+  }
+  const shots=[];
+  d.findBrowser=()=>'/fake/chrome';
+  d.captureScreenshots=({browser})=>async(siteDir,list)=>{
+    shots.push({browser,site:fs.readdirSync(siteDir)});
+    for(const s of list) fs.writeFileSync(s.file,png(s.width,s.height));
+  };
+  assert.equal(await main(['once'],d),0);
+  assert.equal(d.state(),'op:delivered');
+  assert.deepEqual(shots,[{browser:'/fake/chrome',site:['index.html']}]);
+  const entries=archiveEntries(Buffer.from(await calls.find(r=>r.url.endsWith('/result')).body.get('preview').arrayBuffer()));
+  assert.deepEqual([...entries.keys()].filter(n=>!n.endsWith('/')).sort(),['desktop.png','manifest.json','mobile.png','site/index.html','summary.json']);
+  // The original brief has no contact details, so the screenshots may be e-mailed.
+  assert.equal(JSON.parse(entries.get('manifest.json')).emailSafe,true);
+});
+
+test('screenshots stay off when configured, without looking for a browser',async t=>{
+  const {d,calls}=await setup(t,{claimText:{type:'code',preset:'web'}});
+  d.cfg.preview.screenshots='off';
+  d.findBrowser=()=>{throw new Error('must not look for a browser');};
+  assert.equal(await main(['once'],d),0);
+  assert.equal(d.state(),'op:delivered');
+  const upload=calls.find(r=>r.url.endsWith('/result')).body;
+  assert.equal(JSON.parse(archiveEntries(Buffer.from(await upload.get('preview').arrayBuffer())).get('manifest.json')).kind,'summary');
+});
+
+test('a failing preview build never blocks the delivery, which then carries no preview part',async t=>{
+  const {d,calls}=await setup(t,{claimText:{type:'code',preset:'web'}});
+  for(const p of Object.values(d.providers)) {
+    const run=p.run;
+    p.run=async job=>{
+      const result=await run(job);
+      if(job.role==='execute') fs.writeFileSync(path.join(job.cwd,'out','index.html'),'<p>x</p>');
+      return result;
+    };
+  }
+  d.findBrowser=()=>'/fake/chrome';
+  d.captureScreenshots=()=>async()=>{throw new Error('browser crashed');};
+  assert.equal(await main(['once'],d),0);
+  assert.equal(d.state(),'op:delivered');
+  const upload=calls.find(r=>r.url.endsWith('/result')).body;
+  assert.equal(upload.get('preview'),null);
+  assert.equal(upload.get('previewSha256'),null);
+  assert.ok(d.logs.some(line=>line.includes('Náhľad sa nepodarilo pripraviť.')),d.logs.join('\n'));
+  assert.equal(d.store.loadState().hubTasks['hub-1'].preview,undefined);
 });
 
 test('leak in the saved ZIP holds delivery and releases the lease',async t=>{
@@ -791,7 +863,7 @@ test('leak in the saved ZIP holds delivery and releases the lease',async t=>{
   const out=path.join(d.cfg.workspace.root,'1','out');
   fs.writeFileSync(path.join(out,'REPORT.md'),'ghp_'+'a'.repeat(30));
   const archives=path.join(d.cfg.workspace.root,'_outbox','bez-mena');
-  fs.writeFileSync(path.join(archives,fs.readdirSync(archives)[0]),packOutput(out));
+  fs.writeFileSync(path.join(archives,d.store.loadState().hubTasks['hub-1'].archive),packOutput(out));
   assert.equal(await sync(),0);
   assert.ok(d.issue().labels.includes('op:needs-human'));
   assert.ok(calls.some(r=>r.url.endsWith('/release')));
@@ -993,7 +1065,7 @@ test('partial fields in a historical breakdown contribute their available counts
   assert.deepEqual({input,cached,output,complete},{input:7,cached:0,output:2,complete:false});
 });
 
-test('temporary archive read errors leave the delivered issue and lease ready to retry',async t=>{
+test('temporary archive read errors leave the reviewed issue and lease ready to retry',async t=>{
   const {d,sync,calls}=await localResult(t);
   const read=fs.readFileSync;
   const mock=t.mock.method(fs,'readFileSync',function(file,...args){
@@ -1001,15 +1073,15 @@ test('temporary archive read errors leave the delivered issue and lease ready to
     return read.call(this,file,...args);
   });
   assert.equal(await sync(),1);
-  assert.deepEqual(d.issue().labels,['op:delivered']);
+  assert.deepEqual(d.issue().labels,['op:review']);
   assert.equal(d.store.loadState().hubTasks['hub-1'].status,'active');
   mock.mock.restore();
   assert.equal(await sync(),0);
   assert.ok(calls.some(r=>r.url.endsWith('/result')));
 });
 
-test('a lost upload response is retried and a conflict confirms the previous submission',async t=>{
-  const {d,sync,calls,replies}=await localResult(t);
+test('a lost upload response is retried with the same digest and an acknowledged replay completes delivery',async t=>{
+  const {d,sync,calls,replies,advance}=await localResult(t);
   const send=fetch;
   d.fetch=(url,options)=>{
     if(String(url).endsWith('/result')) assert.equal(d.store.loadState().hubTasks['hub-1'].status,'uploading');
@@ -1018,12 +1090,224 @@ test('a lost upload response is retried and a conflict confirms the previous sub
   replies.result='disconnect';
   assert.equal(await sync(),1);
   assert.equal(d.store.loadState().hubTasks['hub-1'].status,'uploading');
-  replies.result={status:409};
+  advance(2*3600000+1); // The receipt survives the original lease.
+  replies.result={body:{ok:true,replayed:true}};
   assert.equal(await sync(),0);
   assert.equal(d.store.loadState().hubTasks['hub-1'].status,'delivered');
   assert.deepEqual(d.issue().labels,['op:delivered']);
   await sync();
-  assert.equal(calls.filter(r=>r.url.endsWith('/result')).length,2);
+  const uploads=calls.filter(r=>r.url.endsWith('/result'));
+  assert.equal(uploads.length,2);
+  const digest=createHash('sha256').update(Buffer.from(await uploads[0].body.get('result').arrayBuffer())).digest('hex');
+  assert.deepEqual(uploads.map(r=>r.body.get('sha256')),[digest,digest]);
+  // The delivery identity includes the preview: a replay sends the same preview bytes.
+  const preview=uploads[0].body.get('previewSha256');
+  assert.match(preview,/^[a-f\d]{64}$/);
+  assert.deepEqual(uploads.map(r=>r.body.get('previewSha256')),[preview,preview]);
+});
+
+test('a lease lost before the upload commits is recorded as expired on replay',async t=>{
+  const {d,sync,replies}=await localResult(t);
+  replies.result='disconnect';assert.equal(await sync(),1);
+  replies.result={status:409,body:{error:'lease-lost'}};
+  assert.equal(await sync(),0);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'expired');
+  assert.equal(d.state(),'op:review');
+  assert.equal(d.ledger('delivered').length,0);
+});
+
+test('only a replay treats an old hub empty conflict as a delivery receipt',async t=>{
+  for(const replay of [true,false]) {
+    const {d,sync,replies}=await localResult(t);
+    if(replay) {
+      replies.result='disconnect';assert.equal(await sync(),1);
+      assert.equal(d.store.loadState().hubTasks['hub-1'].status,'uploading');
+    }
+    replies.result={status:409};
+    assert.equal(await sync(),0);
+    assert.equal(d.store.loadState().hubTasks['hub-1'].status,replay?'delivered':'expired');
+    assert.equal(d.issue().state,replay?'CLOSED':'OPEN');
+    assert.equal(d.state(),replay?'op:delivered':'op:review');
+    assert.equal(d.ledger('delivered').length,replay?1:0);
+  }
+});
+
+test('at the cap an on-duty replay resolves an upload that hello could not confirm',async t=>{
+  for(const [reply,expected] of [[{body:{ok:true,replayed:true}},'delivered'],[{status:409},'delivered'],
+    [{status:409,body:{error:'lease-lost'}},'expired']]) {
+    const {d,sync,replies,calls,advance}=await localResult(t);
+    replies.result='disconnect';assert.equal(await sync(),1);
+    advance(8*3600000);
+    calls.length=0;
+    replies.hello={body:{finalDeliveries:[],committedDeliveries:[]}};
+    replies.result=reply;
+    assert.equal(await sync(),0);
+    assert.equal(calls.filter(c=>c.url.endsWith('/result')).length,1);
+    assert.equal(d.store.loadState().hubTasks['hub-1'].status,expected);
+    assert.equal(d.ledger('delivered').length,expected==='delivered'?1:0);
+    assert.equal(d.issue().state,expected==='delivered'?'CLOSED':'OPEN');
+  }
+});
+
+test('a capped upload waits off duty and retains confirmation across inconclusive on-duty syncs',async t=>{
+  const {d,sync,replies,calls,advance}=await localResult(t,{claimText:{maxLeaseHours:3}});
+  replies.result='disconnect';assert.equal(await sync(),1);
+  advance(5*3600000-1);assert.equal(await sync(),1);
+  const lease=()=>d.store.loadState().hubTasks['hub-1'];
+  assert.ok(!lease().confirmPending);
+  for(const p of Object.values(d.cfg.providers)) p.windows=[];
+  calls.length=0;advance(1);assert.equal(await sync(),0);
+  assert.deepEqual(calls,[]);assert.equal(lease().status,'uploading');
+  d.cfg.providers.codex.windows=[{always:true}];
+  replies.result={status:409,body:{error:'unknown-conflict'}};
+  assert.equal(await sync(),1);
+  assert.equal(lease().confirmPending,true);
+  assert.equal(calls.filter(c=>c.url.endsWith('/result')).length,1);
+  calls.length=0;
+  for(const hello of [{},{finalDeliveries:[],committedDeliveries:[]}]) {
+    replies.hello={body:hello};
+    assert.equal(await sync(),0);
+    assert.equal(lease().confirmPending,true);
+    assert.ok(!calls.some(c=>c.url.endsWith('/result')));
+  }
+  calls.length=0;
+  replies.hello={body:{finalDeliveries:[],committedDeliveries:['hub-1']}};
+  assert.equal(await sync(),0);
+  assert.equal(lease().confirmPending,undefined);
+  assert.equal(lease().status,'delivered');
+  assert.equal(d.issue().state,'CLOSED');assert.equal(d.ledger('delivered').length,1);
+  assert.ok(!calls.some(c=>c.url.endsWith('/result')));
+});
+
+test('a legacy pending confirmation survives empty hello replies and records an eventual receipt',async t=>{
+  const {d,sync,replies}=await localResult(t);
+  const zip=path.join(d.cfg.workspace.root,'_outbox','bez-mena',d.store.loadState().hubTasks['hub-1'].archive);
+  d.store.updateState(s=>Object.assign(s.hubTasks['hub-1'],{status:'expired',confirmPending:true,deadline:0,finalAt:0}));
+  replies.hello={body:{finalDeliveries:[]}};
+  replies.result='disconnect';
+  await sync();
+  assert.ok(fs.existsSync(zip));
+  assert.equal(d.store.loadState().hubTasks['hub-1'].confirmPending,true);
+  replies.hello={body:{finalDeliveries:[{id:'hub-1',status:'accepted'}]}};
+  assert.equal(await sync(),0);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'accepted');
+  assert.equal(d.issue().state,'CLOSED');
+});
+
+test('a legacy upload without saved metadata waits off duty after its deadline and replays on duty',async t=>{
+  const {d,sync,calls,replies,advance}=await localResult(t);
+  d.store.updateState(s=>{s.hubTasks['hub-1'].status='uploading';});
+  advance(2*3600000);
+  for(const p of Object.values(d.cfg.providers)) p.windows=[];
+  calls.length=0;assert.equal(await sync(),0);
+  assert.deepEqual(calls,[]);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'uploading');
+  d.cfg.providers.codex.windows=[{always:true}];
+  replies.result={status:409};
+  assert.equal(await sync(),0);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'delivered');
+  assert.equal(d.issue().state,'CLOSED');
+});
+
+test('a missing or unreadable local result releases the lease and holds the reviewed issue',async t=>{
+  for(const missing of [true,false]) {
+    const {d,sync,calls}=await localResult(t);
+    const lease=d.store.loadState().hubTasks['hub-1'];
+    const file=path.join(d.cfg.workspace.root,'_outbox','bez-mena',lease.archive);
+    if(missing) fs.unlinkSync(file);
+    const read=fs.readFileSync;
+    const mock=t.mock.method(fs,'readFileSync',function(name,...args) {
+      if(!missing && name===file) throw Object.assign(new Error('Access denied'),{code:'EACCES'});
+      return read.call(this,name,...args);
+    });
+    try {assert.equal(await sync(),0);} finally {mock.mock.restore();}
+    assert.equal(d.store.loadState().hubTasks['hub-1'].status,'released');
+    assert.ok(d.issue().labels.includes('op:needs-human'));
+    assert.ok(calls.some(c=>c.url.endsWith('/release')));
+    assert.ok(!calls.some(c=>c.url.endsWith('/result')));
+  }
+});
+
+test('a deleted issue clears its finish flag and the runner still processes a new lease',async t=>{
+  const {d,calls}=await setup(t);
+  const get=d.gh.getIssue.bind(d.gh);
+  d.gh.getIssue=async number=>{
+    if(number===73) return null;
+    if(number===74) throw new GhError('GraphQL: Could not resolve to an issue with the number of 74.');
+    return get(number);
+  };
+  d.store.updateState(s=>{s.hubTasks=Object.fromEntries([73,74].map(issue=>[String(issue),
+    {id:String(issue),issue,status:'delivered',finishPending:true}]));});
+  await runOnce(d);
+  for(const id of ['73','74']) {
+    assert.equal(d.store.loadState().hubTasks[id].finishPending,undefined);
+    assert.ok(d.logs.some(line=>line.includes('#'+id)));
+  }
+  assert.ok(calls.some(c=>c.url.endsWith('/hub-1/result')));
+});
+
+test('a GitHub error reconciling a current lease skips claim and surfaces from runOnce',async t=>{
+  const {d,calls}=await setup(t);
+  const get=d.gh.getIssue.bind(d.gh);
+  d.gh.getIssue=async n=>{if(n===71) throw new GhError('GitHub authentication failed');return get(n);};
+  d.cfg.runner.maxTasksPerPass=4;
+  d.store.updateState(s=>{s.hubTasks={old:{id:'old',issue:71,status:'active',metadataOnly:true,
+    deadline:+d.now()+7200000,originalBrief:'a private brief'}};});
+  await assert.rejects(runOnce(d),/GitHub authentication failed/);
+  assert.ok(!calls.some(c=>c.url.endsWith('/claim')));
+});
+
+test('a busy task archive allows a new claim and unrelated runner work',async t=>{
+  const {d,calls,requeue}=await localResult(t);
+  const previous=d.store.loadState().hubTasks['hub-1'];
+  d.store.updateState(s=>{s.hubTasks={old:{...previous,id:'old'}};});
+  d.gh.find(1).title='[hub:old] document';
+  d.cfg.runner.maxTasksPerPass=2;
+  const read=fs.readFileSync;
+  const busy=path.join(d.cfg.workspace.root,'_outbox','bez-mena',previous.archive);
+  t.mock.method(fs,'readFileSync',function(file,...args) {
+    if(file===busy) throw Object.assign(new Error('File is busy'),{code:'EBUSY'});
+    return read.call(this,file,...args);
+  });
+  requeue();calls.length=0;
+  await runOnce(d);
+  assert.equal(d.store.loadState().hubTasks.old.status,'active');
+  assert.ok(d.logs.some(line=>line.includes('old') && line.includes('busy')));
+  assert.ok(calls.some(c=>c.url.endsWith('/hub-1/result')));
+});
+
+test('a released lease defers the next claim until a later sync',async t=>{
+  const {d,calls,sync}=await setup(t);
+  assert.equal(await sync(),0);calls.length=0;
+  d.gh.find(1).labels=['op:rejected'];
+  assert.equal(await sync(),0);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'released');
+  assert.ok(!calls.some(c=>c.url.endsWith('/claim')));
+  assert.equal(await sync(),0);
+  assert.ok(calls.some(c=>c.url.endsWith('/claim')));
+});
+
+test('a malformed grant and its failed release do not prevent materializing the rest of the batch',async t=>{
+  const {d,calls,replies}=await setup(t);
+  const valid={id:'healthy',originalBrief:'Write notes',type:'document',size:'S',tier:'weekend',deadline:+d.now()+7200000,files:[]};
+  replies.claim={body:{tasks:[{...valid,id:'bad-file',files:[null]},{...valid,id:'bad-brief',originalBrief:null},valid]}};
+  replies.release={status:503};
+  await assert.rejects(syncHub(d),/503/);
+  assert.ok(calls.some(c=>c.url.endsWith('/bad-file/release')));
+  assert.ok(calls.some(c=>c.url.endsWith('/bad-brief/release')));
+  assert.equal(d.store.loadState().hubTasks.healthy.status,'active');
+  for(const id of ['bad-file','bad-brief']) assert.ok(d.logs.some(line=>line.includes(id) && line.includes('503')));
+});
+
+test('a confirmed upload survives a failed local close and completes the issue without resending the ZIP',async t=>{
+  const {d,sync,calls}=await localResult(t);
+  const failure=t.mock.method(d.gh,'closeIssue',async()=>{throw new Error('Unavailable');});
+  assert.equal(await sync(),1);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,'delivered');
+  failure.mock.restore();assert.equal(await sync(),0);
+  assert.equal(d.issue().state,'CLOSED');
+  assert.equal(d.ledger('delivered').length,1);
+  assert.equal(calls.filter(r=>r.url.endsWith('/result')).length,1);
 });
 
 test('HTTP 422 on the result is retryable without releasing or flagging the issue',async t=>{
@@ -1032,7 +1316,7 @@ test('HTTP 422 on the result is retryable without releasing or flagging the issu
   assert.equal(await sync(),1);
   assert.equal(d.store.loadState().hubTasks['hub-1'].status,'active');
   assert.ok(!calls.some(r=>r.url.endsWith('/release')));
-  assert.deepEqual(d.issue().labels,['op:delivered']);
+  assert.deepEqual(d.issue().labels,['op:review']);
   delete replies.result; await sync();
   assert.equal(d.store.loadState().hubTasks['hub-1'].status,'delivered');
 });
@@ -1188,6 +1472,7 @@ test('an uploaded ZIP survives workspace expiry until the hub confirms the deliv
   d.cfg.hub.url='';
   await runOnce(d);
   assert.ok(!fs.existsSync(zip));
+  assert.ok(lease.preview && !fs.existsSync(path.join(d.cfg.workspace.root,'_outbox','bez-mena',lease.preview)),'the preview goes with the ZIP');
 });
 
 test('outbox retention removes only the recorded final ZIP, including after an earlier workspace sweep',async t=>{

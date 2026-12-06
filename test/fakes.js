@@ -5,6 +5,21 @@ import { EXAMPLE, loadConfig } from '../src/config.js';
 import { createStore } from '../src/store.js';
 import { stateOf } from '../src/labels.js';
 import { parse } from 'yaml';
+import { crc32 } from 'node:zlib';
+
+/** A PNG header with a valid IHDR chunk. Validation never decodes pixel data. */
+export function png(width, height, padding = 0) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4), crc = Buffer.alloc(4);
+    length.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+    chunk('tEXt', Buffer.alloc(padding, 0x61)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 export const outputs = {
   triage: { decision: 'accept', language: 'sk', type: 'document', size: 'S', summary: 'Správa',

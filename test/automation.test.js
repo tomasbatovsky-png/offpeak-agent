@@ -57,4 +57,10 @@ test('CI runs the repository test command on Windows and Linux under Node 22', (
     assert.equal(wf.jobs.test.steps.find(s => s.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
   }
   assert.deepEqual(commands, ['npm ci','npm test']);
+  if (!seller) {
+    // The private repository also tests the hub, which has its own lockfile.
+    assert.equal(wf.jobs.hub.defaults.run['working-directory'], 'hub');
+    assert.deepEqual(wf.jobs.hub.strategy.matrix.os, ['ubuntu-latest','windows-latest']);
+    assert.deepEqual(wf.jobs.hub.steps.filter(s => s.run).map(s => s.run), ['npm ci --ignore-scripts','npm test']);
+  }
 });

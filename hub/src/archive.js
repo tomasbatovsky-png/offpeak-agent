@@ -9,6 +9,7 @@ const allowed=/\.(?:txt|md|csv|tsv|json|xml|html|css|js|mjs|cjs|py|ts|sql|yml|ya
 const binary=/\.(?:docx|xlsx|pptx|pdf|png|jpe?g|zip)$/i;
 const safe=ok=>check(ok,422);
 export const archiveLimits={entries:10000,depth:32,file:25*mib,total:100*mib,packed:50*mib,ratio:200};
+const strict={allowed,limits:archiveLimits,text:true};
 
 function pathComponents(name) {
   safe(name.length<=4096 && !/\p{Cf}/u.test(name));
@@ -21,6 +22,48 @@ function pathComponents(name) {
 /** Inspect ZIP32 in memory. Bind central and local entries before interpreting names or contents. */
 export function scanArchive(bytes,{checkText}={}) {
   readArchive(bytes,checkText);
+}
+
+/** Read a structurally valid ZIP32 into a map of names to contents (null for directories). Names
+ * pass the same path rules as deliveries; extensions and contents are left to the caller. */
+export function archiveEntries(bytes,limits={}) {
+  const entries=new Map();
+  readArchive(bytes,undefined,(name,data)=>entries.set(name,data),{allowed:null,limits:{...archiveLimits,...limits},text:false});
+  return entries;
+}
+
+/** Store-only ZIP32 with UTF-8 names. Directories are implicit. */
+export function packEntries(files) {
+  const local=[],central=[],names=new Set();
+  let offset=0,size=0;
+  for(const {name,data} of files) {
+    if(names.has(name)) throw new Error('Duplicate archive entry: '+name);
+    names.add(name);
+    const path=Buffer.from(name),header=Buffer.alloc(30),index=Buffer.alloc(46);
+    header.writeUInt32LE(0x04034b50);
+    header.writeUInt16LE(20,4);
+    header.writeUInt16LE(0x800,6);
+    header.writeUInt16LE(33,12);
+    header.writeUInt32LE(crc32(data),14);
+    header.writeUInt32LE(data.length,18);
+    header.writeUInt32LE(data.length,22);
+    header.writeUInt16LE(path.length,26);
+    index.writeUInt32LE(0x02014b50);
+    index.writeUInt16LE(20,4);
+    header.copy(index,6,4,30);
+    index.writeUInt32LE(offset,42);
+    local.push(header,path,data);
+    central.push(index,path);
+    offset+=30+path.length+data.length;
+    size+=46+path.length;
+  }
+  const end=Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(names.size,8);
+  end.writeUInt16LE(names.size,10);
+  end.writeUInt32LE(size,12);
+  end.writeUInt32LE(offset,16);
+  return Buffer.concat([...local,...central,end]);
 }
 
 /** Validate the entire archive before writing. A replay may reuse identical regular files. */
@@ -49,8 +92,8 @@ export function extractArchive(bytes,target) {
   return manifest;
 }
 
-function readArchive(bytes,checkText,entry) {
-  try { inspect(bytes,checkText,entry); }
+function readArchive(bytes,checkText,entry,policy=strict) {
+  try { inspect(bytes,checkText,entry,policy); }
   catch (err) {
     if (['ERR_OUT_OF_RANGE','ERR_BUFFER_OUT_OF_BOUNDS','ERR_ENCODING_INVALID_ENCODED_DATA','Z_DATA_ERROR',
       'Z_BUF_ERROR','ERR_BUFFER_TOO_LARGE','Z_NEED_DICT'].includes(err.code)) check(false,422);
@@ -58,12 +101,12 @@ function readArchive(bytes,checkText,entry) {
   }
 }
 
-function inspect(b,checkText,entry) {
-  safe(b.length>=22 && b.length<=archiveLimits.packed);
+function inspect(b,checkText,entry,{allowed:extensions,limits,text}) {
+  safe(b.length>=22 && b.length<=limits.packed);
   const end=b.length-22;
   safe(b.readUInt32LE(end)===0x06054b50 && b.readUInt32LE(end+4)===0 && b.readUInt16LE(end+20)===0);
   const count=b.readUInt16LE(end+10), directory=b.readUInt32LE(end+16);
-  safe(count && count<=archiveLimits.entries && count===b.readUInt16LE(end+8) && directory+b.readUInt32LE(end+12)===end);
+  safe(count && count<=limits.entries && count===b.readUInt16LE(end+8) && directory+b.readUInt32LE(end+12)===end);
   let cursor=directory, total=0, files=0, pathCount=0;
   const spans=[], names=new Set(), paths=new Map();
   for(let i=0;i<count;i++) {
@@ -87,7 +130,7 @@ function inspect(b,checkText,entry) {
       let node=siblings.get(key);
       if(node) safe(node.part===part && Boolean(node.children)===dir);
       else {
-        safe(++pathCount<=archiveLimits.entries);
+        safe(++pathCount<=limits.entries);
         node={part,children:dir?new Map():null};
         siblings.set(key,node);
         if(dir) entry?.(prefix,null);
@@ -113,16 +156,16 @@ function inspect(b,checkText,entry) {
     extras(local+30+n,localExtra);
     extras(cursor+46+n,extra);
     const start=local+30+n+localExtra;
-    safe(start+packed<=directory && size<=archiveLimits.file && (total+=size)<=archiveLimits.total
-      && size<=packed*archiveLimits.ratio);
+    safe(start+packed<=directory && size<=limits.file && (total+=size)<=limits.total
+      && size<=packed*limits.ratio);
     const source=b.subarray(start,start+packed);
     const data=method===0 ? source : inflateRawSync(source,{maxOutputLength:Math.max(1,size)});
     safe(data.length===size && crc32(data)===crc);
     if(name.endsWith('/')) safe(size===0);
     else {
       files++;
-      safe(allowed.test(name));
-      if(!binary.test(name)) {
+      safe(!extensions || extensions.test(name));
+      if(text && !binary.test(name)) {
         const encoding=data[0]===0xff && data[1]===0xfe ? 'utf-16le' : data[0]===0xfe && data[1]===0xff ? 'utf-16be':'utf-8';
         const value=new TextDecoder(encoding).decode(data);
         checkText?.(value,name);

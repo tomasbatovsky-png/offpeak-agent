@@ -8,6 +8,10 @@ hub:
   url: ""
   tokenEnv: OFFPEAK_HUB_TOKEN
   termsVersion: ""  # After reading the seller terms, set the accepted version to enable new claims.
+preview:
+  screenshots: auto   # auto: screenshots with a local Chrome or Edge when one is found; off: never start a browser
+  browserPath: ""     # optional full path to Chrome or Edge, overrides discovery
+  maxBytes: 3145728   # the whole preview bundle; the hub accepts at most 3 MiB
 runner:
   maxTasksPerPass: 1
   maxFixRounds: 2

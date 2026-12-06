@@ -8,6 +8,7 @@ import { callMeter } from './meter.js';
 import { requireClaudeApiKey } from './providers/claude.js';
 import { hubClient, termsNotice } from './hub-client.js';
 import { childEnv } from './proc.js';
+import { findBrowser } from './browser.js';
 
 function githubRepo(origin) {
   const match = /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)\/?$/i.exec(origin);
@@ -117,6 +118,11 @@ export async function doctor(deps, probe = false) {
   for (const key of ['user.name','user.email']) await check('git ' + key, async () => {
     if (!await command('git',['config',key])) throw new Error('Chýba hodnota ' + key);
   });
+  if (cfg.preview.screenshots === 'off') log('Prehliadač pre náhľady: snímky obrazovky sú vypnuté.');
+  else {
+    const browser = findBrowser({ cfg, env: deps.env ?? process.env, platform });
+    log('Prehliadač pre náhľady: ' + (browser ?? 'nenašiel sa. Náhľady budú bez snímok obrazovky.'));
+  }
   if (platform === 'win32' && !windowsSandbox(home)) log('Upozornenie: v ~/.codex/config.toml chýba [windows] sandbox.');
   for (const name of Object.keys(cfg.providers)) {
     // A disabled provider gets no canary call: its account may not be used for this work at all.

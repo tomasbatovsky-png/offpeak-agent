@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { taskEntry } from './workspace.js';
-import { hubArchivePath } from './hub-task.js';
+import { hubArchivePath, hubPreviewPath } from './hub-task.js';
 
 const finalDelivery = new Set(['settled','accepted','refunded','quarantined']);
-const terminal = new Set(['delivered','released','failed','ended','expired',...finalDelivery]);
+const terminal = new Set(['delivered','released','failed','ended','expired','confirming',...finalDelivery]);
 
 function checkDirectory(dir) {
   if (path.relative(dir,fs.realpathSync(dir)) || !fs.lstatSync(dir).isDirectory()) throw new Error('Unsafe workspace directory');
@@ -34,7 +34,7 @@ export function sweepWorkspaces({cfg,store,now,log,preview}) {
   if (preview || cfg.runner.dryRun) return;
   const ts=+now(),cutoff=ts-cfg.workspace.retentionDays*86400000;
   const leases=Object.entries(store.loadState().hubTasks ?? {});
-  const inUse=new Set(leases.filter(([,l])=>!terminal.has(l.status)).map(([,l])=>l.issue));
+  const inUse=new Set(leases.filter(([,l])=>!terminal.has(l.status) || l.confirmPending && l.status!=='confirming').map(([,l])=>l.issue));
   for (const [id,lease] of leases) {
     const hasZip=lease.archive && lease.archiveRemovedAt==null;
     if (!terminal.has(lease.status) || !lease.issue || lease.workspaceRemovedAt!=null && !hasZip) continue;
@@ -57,9 +57,8 @@ export function sweepWorkspaces({cfg,store,now,log,preview}) {
         store.updateState(s=>{s.hubTasks[id].workspaceRemovedAt=ts;});
       }
       if (removeZip) {
-        const file=hubArchivePath(cfg.workspace.root,lease);
-        const stat=fs.lstatSync(file,{throwIfNoEntry:false});
-        if (stat) unlinkEntry(file);
+        const files=[hubArchivePath(cfg.workspace.root,lease),...(lease.preview?[hubPreviewPath(cfg.workspace.root,lease)]:[])];
+        for (const file of files) if (fs.lstatSync(file,{throwIfNoEntry:false})) unlinkEntry(file);
         store.updateState(s=>{s.hubTasks[id].archiveRemovedAt=ts;});
       }
     } catch {

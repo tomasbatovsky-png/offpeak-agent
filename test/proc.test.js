@@ -74,6 +74,28 @@ test('timeout terminates the process tree on Windows and uses SIGKILL on Unix', 
   }
 });
 
+test('a process-group child starts detached without a shell and its whole group is killed on Unix timeout', async () => {
+  const proc = child(), spawned = [], killed = [];
+  proc.pid = 4242;
+  proc.kill = signal => killed.push(['child', signal]);
+  const spawn = (cmd, args, opts) => { spawned.push(opts); return proc; };
+  const r = await runProcess(process.execPath, ['--x'], { timeoutMs: 2, processGroup: true }, spawn, 'linux',
+    (pid, signal) => killed.push([pid, signal]));
+  assert.equal(r.timedOut, true);
+  assert.deepEqual([spawned[0].shell, spawned[0].detached], [false, true]);
+  assert.deepEqual(killed, [[-4242, 'SIGKILL']]);
+  // Without the option nothing changes: no detached child, only the child itself is killed.
+  const plain = child(), opts = [];
+  plain.pid = 7; plain.kill = signal => killed.push(['plain', signal]);
+  await runProcess(process.execPath, [], { timeoutMs: 2 }, (c, a, o) => { opts.push(o); return plain; }, 'linux', () => assert.fail('no group kill'));
+  assert.equal(opts[0].detached, false);
+  assert.deepEqual(killed.at(-1), ['plain', 'SIGKILL']);
+  // A group that is already gone falls back to the child.
+  const gone = child(); gone.pid = 9; gone.kill = signal => killed.push(['gone', signal]);
+  await runProcess(process.execPath, [], { timeoutMs: 2, processGroup: true }, () => gone, 'linux', () => { throw new Error('ESRCH'); });
+  assert.deepEqual(killed.at(-1), ['gone', 'SIGKILL']);
+});
+
 test('a failed taskkill launch falls back to terminating the provider child', async () => {
   const proc = child(); proc.pid = 123;
   let killed = false;

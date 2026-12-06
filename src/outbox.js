@@ -55,14 +55,14 @@ export function packOutput(dir) {
   return Buffer.concat([...local,...central,end]);
 }
 
-export function saveArchive(root, nick, number, slug, bytes) {
+export function saveArchive(root, nick, number, slug, bytes, suffix = '.zip') {
   if (!Number.isSafeInteger(number) || number < 1 || !/^[a-z0-9-]+$/.test(slug)) throw new Error('Neplatný názov archívu.');
   let folder = nick || 'bez-mena';
   if (!portable(folder) || Buffer.byteLength(folder) > 160 || folder.startsWith('~')) {
     folder = '~' + createHash('sha256').update(folder).digest('hex');
   }
   const dir = path.resolve(root,'_outbox',folder);
-  const target = path.join(dir,number + '-' + slug + '.zip');
+  const target = path.join(dir,number + '-' + slug + suffix);
   if (path.relative(target,physicalPath(target))) throw new Withheld({type:'symlink',file:'_outbox'});
   fs.mkdirSync(dir,{recursive:true});
   const tmp = path.join(dir, randomUUID() + '.tmp');
@@ -70,4 +70,5 @@ export function saveArchive(root, nick, number, slug, bytes) {
     fs.writeFileSync(tmp,bytes,{flag:'wx',mode:0o600});
     fs.renameSync(tmp,target);
   } finally { fs.rmSync(tmp,{force:true}); }
+  return path.basename(target);
 }

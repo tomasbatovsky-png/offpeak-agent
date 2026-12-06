@@ -1,10 +1,12 @@
 import {check,mib} from './shared.js';
 import {catalog} from './catalog.js';
+import {previewLimits} from './preview-rules.js';
 
 export const extensions='txt md csv tsv json xml html css js svg docx xlsx pdf png jpg'.split(' ');
 export const previousResult='previous-result.zip';
+export const maxBriefLength=20000;
 export const limitFor=path=>path==='/tasks' ? 25*mib+128*1024 :
-  /^\/api\/seller\/tasks\/[\w-]+\/result$/.test(path) ? 50*mib+128*1024 : 64*1024;
+  /^\/api\/seller\/tasks\/[\w-]+\/result$/.test(path) ? 50*mib+previewLimits.total+128*1024 : 64*1024;
 
 let largeBodies=0;
 export class UploadBusy extends Error { status=503; }
@@ -38,11 +40,16 @@ export async function fields(req,bytes) {
   }
   check(/^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(type),415);
   const data=Object.create(null), files=[];
+  const order=new URL(req.url).pathname==='/tasks';
   const form=await new Response(bytes,{headers:{'content-type':type}}).formData();
   for(const [name,value] of form) {
     if(name==='files') {if(value.name || value.size) files.push(value);}
-    else {
-      check(!Object.hasOwn(data,name));
+    else if(Object.hasOwn(data,name)) {
+      // Only draft answers can repeat. The question schema checks kind, count and membership.
+      check(order && /^draft\.[\w-]+\.answer\.[\w-]+$/.test(name));
+      if(!Array.isArray(data[name])) data[name]=[data[name]];
+      data[name].push(value);
+    } else {
       data[name]=name==='briefBytes' && typeof value==='string' && /^\d+$/.test(value)?Number(value):value;
     }
   }
@@ -52,7 +59,7 @@ export async function fields(req,bytes) {
 
 export function quoteInputs(data,upload=false) {
   const {brief,briefBytes,files=[],type='other'}=data;
-  if(upload) check(typeof brief==='string' && brief.trim() && brief.length<=20000);
+  if(upload) check(typeof brief==='string' && brief.trim() && brief.length<=maxBriefLength);
   else {
     check(Object.keys(data).every(k=>['briefBytes','files','type','preset','tier','parent','parentKey','csrf'].includes(k)));
     check(Number.isSafeInteger(briefBytes) && briefBytes>0 && briefBytes<=60000);

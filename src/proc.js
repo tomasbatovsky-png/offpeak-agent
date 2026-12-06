@@ -35,9 +35,12 @@ function executable(cmd, env) {
 
 /** Execute a trusted command with separate argv and stdin. A process failure is a nonzero result.
  * @param {string} cmd @param {string[]} args
- * @param {{input?:string,cwd?:string,timeoutMs?:number,env?:object}} options
+ * `processGroup` starts the child in its own process group on Unix so a timeout kills its helpers too.
+ * @param {{input?:string,cwd?:string,timeoutMs?:number,env?:object,processGroup?:boolean}} options
  */
-export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env } = {}, spawnChild = spawn, platform = process.platform) {
+export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env, processGroup = false } = {}, spawnChild = spawn,
+  platform = process.platform, killProcess = process.kill) {
+  const group = processGroup && platform !== 'win32';
   return new Promise(resolve => {
     let child, timer, timedOut = false;
     const stdout = [], stderr = [];
@@ -50,7 +53,7 @@ export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env } = {}, 
     try {
       const program = executable(cmd, env);
       const childEnv = process.platform === 'win32' ? { ...(env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' } : env;
-      child = spawnChild(program, args, { cwd, env: childEnv, shell: false, windowsHide: true, stdio: 'pipe' });
+      child = spawnChild(program, args, { cwd, env: childEnv, shell: false, windowsHide: true, stdio: 'pipe', detached: group });
       child.stdout.on('data', chunk => stdout.push(chunk));
       child.stderr.on('data', chunk => stderr.push(chunk));
       child.once('error', err => finish(1, err.message));
@@ -68,6 +71,10 @@ export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env } = {}, 
             killer.once('close', code => { if (code !== 0) child.kill('SIGKILL'); finish(1); });
             return;
           } catch { /* Fall back to the provider process if taskkill could not start. */ }
+        }
+        if (group && Number.isInteger(child.pid)) {
+          try { killProcess(-child.pid, 'SIGKILL'); finish(1); return; }
+          catch { /* The group is gone; terminate the child below. */ }
         }
         child.kill('SIGKILL');
         finish(1);

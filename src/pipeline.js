@@ -18,6 +18,7 @@ import { dryRunPorts } from './preview.js';
 import { billing, paymentText, quotePrice } from './billing.js';
 import { issueCredit, issueCustomer, nickKey } from './customers.js';
 import { packOutput, saveArchive } from './outbox.js';
+import { preparePreview } from './preview-bundle.js';
 import { matches, readSchema, schemaPath } from './providers/shared.js';
 
 export const bot = (comment, login) => trustedBody(comment, login) !== null;
@@ -235,6 +236,13 @@ export function createPipeline(deps, { force = false } = {}) {
       saveArchive(cfg.workspace.root,customer?.nick ?? nick,issue.number,slug,archive);
       published = true;
       if (lease) store.updateState(s=>{s.hubTasks[lease.id].archive=issue.number+'-'+slug+'.zip';});
+      if (lease && review.verdict === 'pass') {
+        // The buyer's preview is optional. A failure here never holds back the verified result.
+        let preview;
+        try { preview = await preparePreview(deps, { outDir: out, number: issue.number, slug, lease }); }
+        catch { log('#' + issue.number + ' Náhľad sa nepodarilo pripraviť. Výsledok odošleme bez neho.'); }
+        store.updateState(s=>{s.hubTasks[lease.id].preview=preview;});
+      }
       const met = review.criteria.filter(c => c.met).length;
       await comment(issue, 'review', (url ? url+'\n' : '') + 'Verdikt: ' + review.verdict + '\nKritériá: ' + met + '/' + review.criteria.length
         + '\nIstota overenia: ' + review.confidence);
@@ -280,29 +288,35 @@ export function createPipeline(deps, { force = false } = {}) {
 
   async function finalizeReview(issue) {
     if (stateOf(issue) !== 'op:review' || issue.state !== 'OPEN') return;
+    if (hubIssue(issue,leaseFor(store,issue))) return; // Hub sync finalizes after the upload receipt.
     const pending = store.loadState().pendingDeliveries?.[issue.number];
-    if (hubIssue(issue,leaseFor(store,issue))) {
-      const automatic = pending && cfg.runner.autoDeliver.enabled && !hasLabel(issue.labels,'op:needs-human')
-        && pending.confidence>=cfg.runner.autoDeliver.minConfidence;
-      if (!automatic && !hasLabel(issue.labels,'op:deliver')) return;
-    } else if (!await prReady(issue,pending)) return;
-    const ledger = store.readLedger().filter(e => e.issue === issue.number);
-    const login = await gh.login();
-    if (!issue.comments?.some(c => trustedBody(c, login)?.startsWith(marker('delivered')))) await comment(issue, 'delivered', 'Doručené');
-    if (!ledger.some(e => e.kind === 'delivered')) {
-      const bill = ledger.findLast(e => e.kind === 'quote');
-      const data = hubIssue(issue,leaseFor(store,issue)) ? null : triageData(issue, login) ?? readArtifact(taskDirectory(cfg.workspace.root, issue.number), 'triage.json');
-      const price = bill?.price ?? (data?.size ? quotePrice(cfg, data.size, issue.labels) : null);
-      store.appendLedger({ kind: 'delivered', issue: issue.number, price, currency: bill?.currency ?? cfg.pricing.currency });
-    }
-    await transition(gh, issue, 'op:delivered');
-    try { await gh.closeIssue(issue.number); }
-    catch (err) { await transition(gh, issue, 'op:review'); throw err; }
-    if (pending) store.updateState(state => { delete state.pendingDeliveries[issue.number]; });
+    if (await prReady(issue,pending)) await recordDelivery(deps,issue);
   }
   async function triageIssue(issue) {
     try { await triage(issue); }
     catch (err) { await failure(issue, err, false); }
   }
   return { triageIssue, settleQuoted:payments.settleQuoted, runApproved, finalizeReview };
+}
+
+/** Complete the local issue after publication succeeds. Safe to resume after a failed close. */
+export async function recordDelivery(deps,issue) {
+  const {store,cfg,gh}=deps;
+  const ledger=store.readLedger().filter(e=>e.issue===issue.number);
+  const login=await gh.login();
+  if(!issue.comments?.some(c=>trustedBody(c,login)?.startsWith(marker('delivered')))) {
+    await publication(deps).comment(issue,'delivered','Doručené');
+  }
+  if(!ledger.some(e=>e.kind==='delivered')) {
+    const bill=ledger.findLast(e=>e.kind==='quote');
+    const data=hubIssue(issue,leaseFor(store,issue))?null:triageData(issue,login) ?? readArtifact(taskDirectory(cfg.workspace.root,issue.number),'triage.json');
+    const price=bill?.price ?? (data?.size?quotePrice(cfg,data.size,issue.labels):null);
+    store.appendLedger({kind:'delivered',issue:issue.number,price,currency:bill?.currency ?? cfg.pricing.currency});
+  }
+  if(stateOf(issue)!=='op:delivered') await transition(gh,issue,'op:delivered');
+  if(issue.state!=='CLOSED') {
+    try {await gh.closeIssue(issue.number);}
+    catch(err) {await transition(gh,issue,'op:review');throw err;}
+  }
+  if(store.loadState().pendingDeliveries?.[issue.number]) store.updateState(state=>{delete state.pendingDeliveries[issue.number];});
 }

@@ -17,15 +17,19 @@ export function hubClient({cfg,env=process.env,fetch:request=fetch}) {
   const token=env[cfg.hub.tokenEnv ?? 'OFFPEAK_HUB_TOKEN'];
   if (!token) throw new Error('Hub seller token is missing.');
   const origin=new URL(cfg.hub.url).origin;
-  function httpError(status) {
-    const ErrorType=status===409 ? HubConflict : Error;
-    return Object.assign(new ErrorType('Hub request failed (HTTP '+status+').'),{status});
+  function httpError(status,body) {
+    const message='Hub request failed (HTTP '+status+').';
+    return status===409 ? Object.assign(new HubConflict(message),{status,code:body?.error})
+      : Object.assign(new Error(message),{status});
   }
   async function send(url,options,claim=false) {
     let response;
     try { response=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(60000)}); }
     catch { throw new Error('Hub connection failed.'); }
-    if (!response.ok && !(claim && [403,409].includes(response.status))) throw httpError(response.status);
+    if (!response.ok && !(claim && [403,409].includes(response.status))) {
+      const body=response.status===409 ? await response.json().catch(()=>null) : null;
+      throw httpError(response.status,body);
+    }
     return response;
   }
   return {
@@ -39,9 +43,12 @@ export function hubClient({cfg,env=process.env,fetch:request=fetch}) {
         headers:{authorization:'Bearer '+token,...(!multipart && {'content-type':'application/json'})},
         body:multipart?value:JSON.stringify(value)},route==='claim');
       let body;
-      try { body=await r.json(); } catch { throw new Error('Invalid hub response.'); }
+      try { body=await r.json(); } catch {
+        if(!r.ok) throw httpError(r.status);
+        throw new Error('Invalid hub response.');
+      }
       if (!r.ok && !(r.status===403 && body?.status==='restricted' || r.status===409 && body?.termsRequired===true)) {
-        throw httpError(r.status);
+        throw httpError(r.status,body);
       }
       return body;
     },

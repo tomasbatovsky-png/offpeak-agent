@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fixture, outputs } from './fakes.js';
 import { main } from '../src/cli.js';
 import { runCodex } from '../src/providers/codex.js';
@@ -15,7 +16,11 @@ import { codexMeter } from '../src/dashboard/codex-meter.js';
 
 const stream = fs.readFileSync(new URL('./fixtures/codex-json-stream.jsonl',import.meta.url),'utf8');
 const sample = JSON.parse(stream).payload;
-const opts = {cwd:'.', role:'plan', prompt:'test', schemaPath:schemaPath('plan'), sandbox:'read-only'};
+// A clean temp workspace: the Claude guard refuses any cwd that contains .claude/ or .mcp.json,
+// and the repository checkout may hold tool folders such as .claude/worktrees.
+const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'op-meter-'));
+const opts = {cwd:workspace, role:'plan', prompt:'test', schemaPath:schemaPath('plan'), sandbox:'read-only'};
+test.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 const limits = {primary:{used_percent:23,window_minutes:300,resets_at:1800000000},
   secondary:{used_percent:40,window_minutes:10080,resets_at:1800001000},plan_type:'plus'};
 const breakdown = {input:100,cachedInput:60,output:20,reasoningOutput:5,total:120};

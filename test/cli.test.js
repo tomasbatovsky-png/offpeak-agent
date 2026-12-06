@@ -85,6 +85,25 @@ test('doctor exercises authentication, reachability and availability and reports
   assert.equal(await main(['doctor'], d),1); assert.ok(d.logs.some(s => s.includes('not logged in')));
 });
 
+test('doctor reports the preview browser it would use, or that previews will have no screenshots', async t => {
+  const d = fixture(t);
+  d.run = async (cmd, argv) => ({ code: 0, stdout: argv[0] === 'remote' ? 'git@github.com:x/y.git' : 'ok', stderr: '' });
+  const bin = path.join(d.dir, 'bin');
+  fs.mkdirSync(bin);
+  const exe = process.platform === 'win32' ? 'chrome.exe' : 'chromium';
+  fs.writeFileSync(path.join(bin, exe), '');
+  d.platform = process.platform === 'win32' ? 'win32' : 'linux';
+  d.env = { ...d.env, PATH: bin };
+  assert.equal(await main(['doctor'], d), 0);
+  assert.ok(d.logs.includes('Prehliadač pre náhľady: ' + path.join(bin, exe)), d.logs.join('\n'));
+  d.env = { ...d.env, PATH: '' };
+  assert.equal(await main(['doctor'], d), 0, 'a missing browser is not a failure');
+  assert.ok(d.logs.includes('Prehliadač pre náhľady: nenašiel sa. Náhľady budú bez snímok obrazovky.'));
+  d.cfg.preview.screenshots = 'off';
+  assert.equal(await main(['doctor'], d), 0);
+  assert.ok(d.logs.includes('Prehliadač pre náhľady: snímky obrazovky sú vypnuté.'));
+});
+
 test('doctor warns for a .git entry at or above workspace.root without an extra git command', async t => {
   const d = fixture(t), gitCalls = [];
   d.run = async (cmd, args) => {

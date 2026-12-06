@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { validTermsVersion } from '../hub/src/shared.js';
 import { defaultApiRates } from './meter.js';
+import { previewLimits } from '../hub/src/preview-rules.js';
 
 /** @typedef {{days:string[], from:string, to:string}|{lastDaysOfMonth:number}|{always:true}} CapacityWindow */
 /** @typedef {Partial<Record<'triage'|'plan'|'execute'|'verify'|'probe','low'|'medium'|'high'|'xhigh'>>} CodexEffort */
@@ -13,6 +14,7 @@ import { defaultApiRates } from './meter.js';
  * @property {{repo:string, ghCommand:string}} github
  * @property {{root:string,retentionDays:number}} workspace
  * @property {{url:string,tokenEnv:string,termsVersion:string}} hub
+ * @property {{screenshots:'auto'|'off',browserPath:string,maxBytes:number}} preview
  * @property {{maxTasksPerPass:number, maxFixRounds:number, agentTimeoutMinutes:number, triageIgnoresWindows:boolean, dryRun:boolean, autoDeliver:{enabled:boolean,minConfidence:number}, budget:{maxAgentCallsPerTask:number,maxAgentMinutesPerTask:number,maxAgentCallsPerDay:number}}} runner
  * @property {{currency:string, sizes:Record<string,number>, rushMultiplier:number, creditPacks:{pay:number,credit:number}[], autoApproveFromCredit:boolean, apiRates:Record<string,{input:number,cachedInput:number,output:number}>}} pricing
  * @property {Record<string,{monthly:number}>} subscriptions
@@ -117,6 +119,12 @@ export function loadConfig(file, repoDir = REPO_DIR) {
   const check = (ok, field) => { if (!ok) errors.push('Invalid ' + field); };
   check(record(cfg.hub) && Object.keys(cfg.hub).every(k=>['url','tokenEnv','termsVersion'].includes(k)), 'hub');
   check(validTermsVersion(cfg.hub?.termsVersion) || cfg.hub?.termsVersion==='','hub.termsVersion');
+  const preview=cfg.preview;
+  check(record(preview) && Object.keys(preview).every(k=>['screenshots','browserPath','maxBytes'].includes(k)),'preview');
+  check(['auto','off'].includes(preview?.screenshots),'preview.screenshots');
+  check(typeof preview?.browserPath==='string' && (preview.browserPath==='' || path.isAbsolute(preview.browserPath))
+    && !/[\0\r\n]/.test(preview.browserPath),'preview.browserPath');
+  check(Number.isSafeInteger(preview?.maxBytes) && preview.maxBytes>=64*1024 && preview.maxBytes<=previewLimits.total,'preview.maxBytes');
   check(Number.isInteger(cfg.workspace?.retentionDays) && cfg.workspace.retentionDays>=1 && cfg.workspace.retentionDays<=90,'workspace.retentionDays');
   check(typeof cfg.hub?.tokenEnv==='string' && /^[A-Za-z_][A-Za-z_0-9]*$/.test(cfg.hub.tokenEnv),'hub.tokenEnv');
   try {

@@ -4,10 +4,11 @@ import { pickProvider } from './providers/index.js';
 import { hasClaudeApiKey } from './providers/claude-auth.js';
 import { activeWindow, windowEnd } from './capacity.js';
 import { hubClient, HubConflict, HubEnrollment, InvalidHubTask, renewLease, termsNotice } from './hub-client.js';
-import { prepareClaim, materialize, delivery } from './hub-task.js';
-import { hubIssueBody, recoverQuarantinedIssue, removeHubIssue, replaceHubBody } from './hub-issues.js';
+import { prepareClaim, materialize, delivery, HubTaskFileError } from './hub-task.js';
+import { hubIssueBody, missingIssue, recoverQuarantinedIssue, removeHubIssue, replaceHubBody } from './hub-issues.js';
 import { sweepWorkspaces } from './workspace-retention.js';
 import { Withheld } from './publication.js';
+import { recordDelivery } from './pipeline.js';
 import { contactRedactor } from '../hub/src/leakscan.js';
 
 const week=7*86400000, stallMs=110*60000;
@@ -23,10 +24,10 @@ async function revokeLocal(deps,id) {
   const {store,gh,now}=deps;
   const lease=store.loadState().hubTasks?.[id];
   if(!lease || lease.status==='quarantined' && lease.issueClosed) return;
-  const {issue,archive,type,size,tier,deadline}=lease;
+  const {issue,archive,preview,type,size,tier,deadline}=lease;
   // Persist the revocation before any remote operation so a failed cleanup cannot restart work.
   if(lease.status!=='quarantined') {
-    store.updateState(s=>{s.hubTasks[id]={id,issue,archive,type,size,tier,deadline,status:'quarantined',finalAt:lease.finalAt ?? +now()};});
+    store.updateState(s=>{s.hubTasks[id]={id,issue,archive,preview,type,size,tier,deadline,status:'quarantined',finalAt:lease.finalAt ?? +now()};});
   }
   let number=issue;
   if(!number) {
@@ -69,7 +70,7 @@ function update(store,id,patch) {
 function expiredLease(lease,ts) {
   const endedAt=lease.pending?.legacyEndedAt;
   return {status:endedAt==null?'expired':'ended',originalBrief:undefined,brief:undefined,
-    pending:undefined,finalAt:endedAt ?? lease.finalAt ?? ts};
+    pending:undefined,upload:undefined,confirmPending:undefined,finalAt:endedAt ?? lease.finalAt ?? ts};
 }
 
 function forgetBriefs(store,expiredBy) {
@@ -108,7 +109,7 @@ async function finishHold(deps,lease) {
 }
 
 async function release(deps,client,lease,holdPending=lease.holdPending) {
-  update(deps.store,lease.id,{status:'releasing',pending:undefined,holdPending});
+  update(deps.store,lease.id,{status:'releasing',pending:undefined,upload:undefined,holdPending});
   try { await client.post(route(lease.id,'release')); }
   catch (err) { if (!(err instanceof HubConflict)) throw err; }
   update(deps.store,lease.id,{status:'released',originalBrief:undefined,finalAt:lease.finalAt ?? +deps.now()});
@@ -117,17 +118,23 @@ async function release(deps,client,lease,holdPending=lease.holdPending) {
 
 async function upload(deps,client,lease,save) {
   const form=delivery(deps,lease);
-  save({status:'uploading'});
-  try { await client.post(route(lease.id,'result'),form); }
+  const intent={sha256:form.get('sha256'),verify:form.get('verify'),tokens:form.get('tokens'),previewSha256:form.get('previewSha256')};
+  save({status:'uploading',upload:intent});
+  try {
+    const receipt=await client.post(route(lease.id,'result'),form);
+    if(receipt?.ok!==true) throw new Error('Missing hub delivery receipt.');
+  }
   catch (err) {
-    if (!(err instanceof HubConflict)) {
-      // An explicit client error rejected this POST. A lost response leaves the intent pending.
-      if (err.status>=400 && err.status<500) save({status:lease.status});
+    const legacyReceipt=lease.status==='uploading' && err instanceof HubConflict &&
+      [undefined,'','The task or wallet state has changed.','Stav úlohy alebo peňaženky sa zmenil.'].includes(err.code);
+    if(!legacyReceipt) {
+      if(lease.confirmPending && !(err instanceof HubConflict && err.code==='lease-lost')) {
+        save({status:'confirming',upload:undefined,finalAt:+deps.now()});
+      } else if (err.status>=400 && err.status<500 && !(err instanceof HubConflict)) save({status:lease.status,upload:lease.upload});
       throw err;
     }
-    if (lease.status!=='uploading') throw err;
   }
-  save({status:'delivered',originalBrief:undefined,finalAt:+deps.now()});
+  save({status:'delivered',originalBrief:undefined,upload:undefined,confirmPending:undefined,finishPending:true,finalAt:+deps.now()});
 }
 
 async function reconcile(deps,client,lease) {
@@ -143,6 +150,10 @@ async function reconcile(deps,client,lease) {
       return await release(deps,client,lease);
     }
     if (lease.holdPending) return await finishHold(deps,lease);
+    if (lease.status==='uploading') {
+      await replaceLegacyBody(deps,lease,true);
+      return await upload(deps,client,lease,save);
+    }
     if (lease.status==='expired' || lease.deadline<=+now()) return await expire();
     if (!lease.originalBrief) return await release(deps,client,lease,true);
     if (lease.status==='pending') {
@@ -160,7 +171,6 @@ async function reconcile(deps,client,lease) {
       return;
     }
     await replaceLegacyBody(deps,lease);
-    if (lease.status==='uploading') return await upload(deps,client,lease,save);
     const issue=await gh.getIssue(lease.issue);
     if (!issue) throw new Error('Hub issue unavailable.');
     const state=stateOf(issue);
@@ -168,7 +178,10 @@ async function reconcile(deps,client,lease) {
       await release(deps,client,lease);
       return;
     }
-    if (state==='op:delivered') return await upload(deps,client,lease,save);
+    const pending=store.loadState().pendingDeliveries?.[lease.issue];
+    const auto=deps.cfg.runner.autoDeliver;
+    const approved=hasLabel(issue.labels,'op:deliver') || auto.enabled && pending?.confidence>=auto.minConfidence && !hasLabel(issue.labels,'op:needs-human');
+    if (state==='op:delivered' || state==='op:review' && issue.state==='OPEN' && approved) return await upload(deps,client,lease,save);
     const progress=JSON.stringify([issue.state,...issue.labels.toSorted()]);
     let progressAt=lease.progress===progress ? lease.progressAt : +now();
     for (const e of store.readLedger()) {
@@ -184,9 +197,12 @@ async function reconcile(deps,client,lease) {
     save({deadline,progress,progressAt});
   } catch (err) {
     if (err instanceof HubConflict) {
+      if(lease.status==='uploading' && err.code!=='lease-lost') throw err;
       return expire();
     }
     if (err instanceof InvalidHubTask || err instanceof Withheld) {
+      // Local changes cannot disprove a delivery after the first send.
+      if (lease.status==='uploading') throw err;
       await release(deps,client,store.loadState().hubTasks[lease.id],true);
       return;
     }
@@ -194,10 +210,13 @@ async function reconcile(deps,client,lease) {
   }
 }
 
-// Filesystem and CLI errors can quote a buyer-supplied filename or task text.
-function syncError(err,lease) {
-  const message=contactRedactor(lease.originalBrief,{omitBrief:true})(err.message);
-  return message===err.message ? err : new Error(message);
+async function finishDelivery(deps,lease) {
+  let issue;
+  try {issue=await deps.gh.getIssue(lease.issue);}
+  catch(err) {if(!missingIssue(err)) throw err;}
+  if(issue) await recordDelivery(deps,issue);
+  else deps.log('Hub task '+lease.id+' was delivered. Issue #'+lease.issue+' is missing.');
+  update(deps.store,lease.id,{finishPending:undefined});
 }
 
 function sellerNotice(response) {
@@ -213,9 +232,9 @@ function sellerNotice(response) {
 }
 
 // Backfill assignments lost by an older hub on expiry and check outstanding deliveries for settlement.
-async function sellerHello(client,store,hello) {
+async function sellerHello(client,store,hello,now) {
   const prior=Object.entries(store.loadState().hubTasks ?? {}).filter(([id,lease])=>
-    /^[\w-]{1,100}$/.test(id) && (lease.status==='delivered' && lease.archive && lease.archiveRemovedAt==null ||
+    /^[\w-]{1,100}$/.test(id) && (lease.confirmPending || lease.status==='delivered' && lease.archive && lease.archiveRemovedAt==null ||
       ['ended','released'].includes(lease.status) && !lease.claimHistoryRecorded));
   if (!prior.length) return client.post('hello',hello);
   let response;
@@ -223,15 +242,26 @@ async function sellerHello(client,store,hello) {
     const batch=prior.slice(i,i+256);
     const priorTasks=batch.map(([id])=>id);
     response=await client.post('hello',{...hello,priorTasks});
-    if (response.token || !Array.isArray(response.finalDeliveries)) return response;
-    const final=new Map(response.finalDeliveries.filter(row=>['accepted','refunded'].includes(row?.status))
+    if (response.token) return response;
+    const recorded=Array.isArray(response.finalDeliveries);
+    const final=new Map((recorded?response.finalDeliveries:[]).filter(row=>['accepted','refunded'].includes(row?.status))
       .map(row=>[row.id,row.status]));
-    if (batch.some(([id,lease])=>!lease.claimHistoryRecorded || final.has(id))) {
+    const committed=new Set(Array.isArray(response.committedDeliveries)?response.committedDeliveries:[]);
+    if (batch.some(([id,lease])=>recorded && !lease.claimHistoryRecorded || final.has(id) || lease.confirmPending && committed.has(id))) {
       store.updateState(s=>{
         for (const id of priorTasks) {
           const lease=s.hubTasks[id];
-          lease.claimHistoryRecorded=true;
-          if (lease.status==='delivered' && final.has(id)) lease.status=final.get(id);
+          if(recorded) lease.claimHistoryRecorded=true;
+          if (lease.confirmPending && (committed.has(id) || final.has(id))) {
+            lease.status=final.get(id) ?? 'delivered';
+            lease.finalAt=+now();
+            lease.finishPending=true;
+            delete lease.confirmPending;
+            delete lease.upload;
+            delete lease.originalBrief;
+          } else if (lease.status==='delivered' && final.has(id)) {
+            lease.status=final.get(id);
+          }
         }
       });
     }
@@ -245,10 +275,18 @@ export async function syncHub(deps,{claim=true}={}) {
   if (!cfg.hub?.url) { log('Hub is not configured.'); return; }
   if (cfg.runner.dryRun || deps.preview) { log('[dry-run] hub sync'); return; }
   forgetBriefs(store,+now());
+  for(const lease of Object.values(store.loadState().hubTasks ?? {})) {
+    // Older hubs never advertised a cap and used the six-hour default.
+    if(lease.confirmPending && ['expired','ended'].includes(lease.status)) {
+      update(store,lease.id,{status:'uploading'});
+    } else if(lease.status==='uploading' && !lease.confirmPending && +now()>=lease.deadline+(lease.maxLeaseHours ?? 6)*3600000) {
+      update(store,lease.id,{confirmPending:true});
+    }
+  }
   if(!sellerOnDuty(deps)) {
     const ts=+now();
     for(const lease of Object.values(store.loadState().hubTasks ?? {})) {
-      if(unsettled(lease) && lease.deadline<=ts) {
+      if(unsettled(lease) && lease.deadline<=ts && lease.status!=='uploading') {
         const expired=expiredLease(lease,ts);
         update(store,lease.id,{...expired,metadataPending:expired.status==='ended' && lease.issue && !lease.metadataOnly || undefined});
       }
@@ -261,7 +299,7 @@ export async function syncHub(deps,{claim=true}={}) {
     // Only an active bearer may read the balance. Leave a one-use invite for a terminal session.
     if (!stdout.isTTY) await client.checkActive();
     hello=await capabilities(deps);
-    response=await sellerHello(client,store,hello);
+    response=await sellerHello(client,store,hello,now);
   } catch(err) {
     if(err.status===403) {
       forgetBriefs(store);
@@ -283,31 +321,50 @@ export async function syncHub(deps,{claim=true}={}) {
     catch { log('Could not finish quarantine for hub task '+id+'. Will retry on sync.'); }
   }
   const leases=Object.values(store.loadState().hubTasks ?? {});
-  let leaseEnded=false, failure=null;
+  const failed=new Set();
+  let globalError,leaseEnded=false;
+  function report(lease,err) {
+    failed.add(lease.id);
+    // Filesystem and CLI errors can quote the original brief or buyer contacts.
+    const brief=typeof lease.originalBrief==='string'?lease.originalBrief:'';
+    const message=contactRedactor(brief,{omitBrief:true})(err.message);
+    log('Hub task '+lease.id+': '+message);
+    if (!(err instanceof InvalidHubTask || err instanceof Withheld || err instanceof HubTaskFileError || err instanceof HubConflict)) {
+      globalError??=new Error(message);
+    }
+  }
   for(const lease of leases.filter(l=>l.metadataPending)) {
     try {
       await replaceLegacyBody(deps,lease,true);
       update(store,lease.id,{metadataPending:undefined});
-    } catch(err) { failure=syncError(err,lease); }
+    } catch(err) { report(lease,err); }
   }
   for (const lease of leases.filter(l=>unsettled(l) || l.holdPending || l.status==='expired' && l.issue && !l.metadataOnly)) {
     try { await reconcile(deps,client,lease); }
-    catch (err) { failure=syncError(err,lease); }
+    catch (err) { report(lease,err); }
     if (['ended','released'].includes(store.loadState().hubTasks[lease.id].status)) leaseEnded=true;
   }
-  if (failure) throw failure;
+  for(const lease of Object.values(store.loadState().hubTasks ?? {}).filter(l=>l.finishPending)) {
+    try {await finishDelivery(deps,lease);}
+    catch(err) {report(lease,err);}
+  }
+  if(globalError) throw globalError;
   const state=store.loadState();
-  const active=Object.values(state.hubTasks ?? {}).filter(unsettled).length;
+  const active=Object.values(state.hubTasks ?? {}).filter(l=>unsettled(l) && !l.confirmPending).length;
   const maxTasks=cfg.runner.maxTasksPerPass-active;
   const exclude=Object.keys(cfg.providers).filter(n=>!hello.providers.includes(n));
-  if (response.status==='restricted' || response.termsRequired || !cfg.hub.termsVersion || !claim || leaseEnded || !hello.probe.ok || maxTasks<=0 || !pickProvider('execute',cfg,state,now(),{exclude,env:deps.env})) return;
+  if (response.status==='restricted' || response.termsRequired || !cfg.hub.termsVersion || !claim || leaseEnded || !hello.probe.ok || maxTasks<=0 || !pickProvider('execute',cfg,state,now(),{exclude,env:deps.env})) return failed;
   const claimed=await client.post('claim',{maxTasks});
   const claimNotice=sellerNotice(claimed);
   if (claimNotice && claimNotice!==notice) log(claimNotice);
-  if (claimed.status==='restricted' || claimed.termsRequired) return;
+  if (claimed.status==='restricted' || claimed.termsRequired) return failed;
   const {tasks}=claimed;
   if (!Array.isArray(tasks)) throw new Error('Invalid hub claim response.');
   for (const task of tasks) {
+    if(typeof task?.id!=='string' || !/^[\w-]{1,100}$/.test(task.id) || Object.hasOwn(Object.prototype,task.id)) {
+      report({id:'(invalid ID)'},new InvalidHubTask('Invalid hub claim.'));
+      continue;
+    }
     const previous=store.loadState().hubTasks?.[task.id];
     const legacyEnded=previous?.status==='ended' && Number.isSafeInteger(previous.deadline);
     if (previous?.id===task.id && previous.status!=='expired' && !legacyEnded) {
@@ -317,9 +374,12 @@ export async function syncHub(deps,{claim=true}={}) {
     let lease;
     try { lease=prepareClaim(task); }
     catch (err) {
-      if (!(err instanceof InvalidHubTask)) throw err;
-      if (typeof task?.id==='string' && /^[\w-]{1,100}$/.test(task.id)) await client.post(route(task.id,'release'));
-      failure=new Error('Invalid hub claim.'); continue;
+      report(task,err);
+      if(err instanceof InvalidHubTask) {
+        try {await client.post(route(task.id,'release'));}
+        catch(releaseError) {report(task,releaseError);}
+      }
+      continue;
     }
     if (previous?.id===lease.id) {
       // Keep the issue's workflow and any reviewed result. Materialize verifies the new claim's inputs.
@@ -331,13 +391,18 @@ export async function syncHub(deps,{claim=true}={}) {
     lease.progressAt=+now();
     store.updateState(s=>{(s.hubTasks ??= {})[lease.id]=lease;});
     try { await reconcile(deps,client,lease); }
-    catch (err) { failure=syncError(err,lease); }
+    catch (err) { report(lease,err); }
   }
-  if (failure) throw failure;
+  if(globalError) throw globalError;
+  return failed;
 }
 
 export async function lockedHubSync(deps) {
   if (deps.cfg.runner.dryRun || !deps.cfg.hub?.url && !Object.keys(deps.store.loadState().hubTasks ?? {}).length) return syncHub(deps);
   const unlock=deps.store.acquireLock(deps.cfg.runner.agentTimeoutMinutes);
-  try { sweepWorkspaces(deps); await syncHub(deps); } finally { unlock(); }
+  try {
+    sweepWorkspaces(deps);
+    const failed=await syncHub(deps);
+    if(failed?.size) throw new Error('Hub sync encountered errors on '+failed.size+' task(s).');
+  } finally { unlock(); }
 }

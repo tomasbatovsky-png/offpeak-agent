@@ -112,3 +112,14 @@ test('hub terms are explicitly configured and workspace retention is between one
   }
   for(const retentionDays of [1,90]) assert.equal(config(t,{workspace:{root,retentionDays}}).workspace.retentionDays,retentionDays);
 });
+
+test('preview settings default to automatic screenshots within the hub cap and reject unknown values',t=>{
+  assert.deepEqual(config(t).preview,{screenshots:'auto',browserPath:'',maxBytes:3145728});
+  const browserPath=path.resolve(tmpdir(),'chrome');
+  assert.equal(config(t,{preview:{screenshots:'off',browserPath}}).preview.browserPath,browserPath);
+  for(const [preview,field] of [[{screenshots:'on'},'preview.screenshots'],[{browserPath:'chrome'},'preview.browserPath'],
+    [{browserPath:browserPath+'\n'},'preview.browserPath'],[{maxBytes:3145729},'preview.maxBytes'],[{maxBytes:1000},'preview.maxBytes'],
+    [{extra:true},'preview'],[[],'preview']]) {
+    assert.throws(()=>config(t,{preview}),new RegExp('Invalid '+field.replace('.','\\.')+'(\\n|$)'));
+  }
+});
