@@ -24,6 +24,11 @@ export function errorSummary(error) {
   return summary;
 }
 export const validTermsVersion = value => typeof value==='string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+/** A credential (admin token, seller bearer) did not authenticate. Only these failures count against an address. */
+export class AuthFailed extends Error {
+  status=403;
+  constructor() {super('Request rejected');}
+}
 export function check(condition,status=400) {
   if (!condition) throw Object.assign(new Error('Request rejected'),{status});
 }

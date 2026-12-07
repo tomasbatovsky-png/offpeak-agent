@@ -1646,3 +1646,45 @@ test('legacy terminal workspaces receive one retention period from first observa
   await runOnce(d);
   assert.ok(!fs.existsSync(dir));
 });
+
+test('a delivery whose final replay answer was also lost stops riding on every hello after 31 days',async t=>{
+  const {d,sync,replies,calls,advance}=await localResult(t,{claimText:{maxLeaseHours:3}});
+  replies.result='disconnect';assert.equal(await sync(),1);
+  advance(5*3600000);
+  replies.result={status:409,body:{error:'unknown-conflict'}};
+  assert.equal(await sync(),1);
+  const lease=()=>d.store.loadState().hubTasks['hub-1'];
+  assert.deepEqual([lease().status,lease().confirmPending],['confirming',true]);
+  replies.hello={body:{finalDeliveries:[],committedDeliveries:[]}};
+  calls.length=0;
+  assert.equal(await sync(),0);
+  assert.ok(calls.find(c=>c.url.endsWith('/hello')).body.priorTasks.includes('hub-1'),'still asked within the window');
+  advance(32*86400000);
+  d.store.updateState(s=>{for(const k of ['codex','claude']) s.probes[k]={ok:true,ts:d.now().toISOString()};});
+  calls.length=0;
+  assert.equal(await sync(),0);
+  assert.equal(lease().confirmPending,undefined);
+  assert.ok(!(calls.find(c=>c.url.endsWith('/hello')).body.priorTasks ?? []).includes('hub-1'));
+  assert.match(d.logs.join(' '),/hub-1: the hub did not confirm this delivery within 31 days/);
+});
+
+test('a legacy confirming lease without a final time starts its 31 days now instead of being dropped',async t=>{
+  const {d,sync,replies}=await localResult(t);
+  d.store.updateState(s=>{Object.assign(s.hubTasks['hub-1'],{status:'confirming',confirmPending:true});delete s.hubTasks['hub-1'].finalAt;});
+  replies.hello={body:{finalDeliveries:[],committedDeliveries:[]}};
+  await sync();
+  const lease=d.store.loadState().hubTasks['hub-1'];
+  assert.equal(lease.confirmPending,true);
+  assert.equal(lease.finalAt,+d.now());
+});
+
+test('a lease whose GitHub issue was deleted fails alone; the pass and the other leases continue',async t=>{
+  const {d,calls,sync}=await setup(t);
+  assert.equal(await sync(),0);
+  const deadline=d.store.loadState().hubTasks['hub-1'].deadline;
+  d.store.updateState(s=>{s.hubTasks.gone={id:'gone',issue:99,status:'active',deadline,originalBrief:'x',metadataOnly:true};});
+  calls.length=0;
+  await syncHub(d);
+  assert.match(d.logs.join(' '),/Hub task gone: Hub issue unavailable\./);
+  assert.ok(calls.some(c=>c.url.endsWith('/hub-1/heartbeat')),'the healthy lease renews');
+});

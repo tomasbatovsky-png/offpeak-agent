@@ -5,15 +5,17 @@ import {previewLimits} from './preview-rules.js';
 export const extensions='txt md csv tsv json xml html css js svg docx xlsx pdf png jpg'.split(' ');
 export const previousResult='previous-result.zip';
 export const maxBriefLength=20000;
-export const limitFor=path=>path==='/tasks' ? 25*mib+128*1024 :
+export const limitFor=path=>path==='/tasks' || /^\/t\/[\w-]+\/complaint$/.test(path) ? 25*mib+128*1024 :
   /^\/api\/seller\/tasks\/[\w-]+\/result$/.test(path) ? 50*mib+previewLimits.total+128*1024 : 64*1024;
 
-let largeBodies=0;
+/** Bodies over 1 MiB in flight per pool. Buyers and sellers have separate pools (R9), so a burst of buyer uploads
+ * never blocks a seller's result upload. */
+const largeBodies={buyer:0,seller:0};
 export class UploadBusy extends Error { status=503; }
-export function reserveLargeBody() {
-  if(largeBodies>=2) throw new UploadBusy();
-  largeBodies++;
-  return ()=>{largeBodies--;};
+export function reserveLargeBody(pool='buyer') {
+  if(largeBodies[pool]>=2) throw new UploadBusy();
+  largeBodies[pool]++;
+  return ()=>{largeBodies[pool]--;};
 }
 
 /** Enforce the limit on bytes read, including requests without Content-Length. */
@@ -57,6 +59,21 @@ export async function fields(req,bytes) {
   return data;
 }
 
+/** An attachment name the order form and the seller agent both accept. */
+export const validFileName=name=>typeof name==='string' && !/[\\/:\x00-\x1f]/.test(name) && name.length<=180
+  && extensions.includes(name.split('.').at(-1).toLowerCase()) && name.includes('.');
+
+/** Complaint evidence: the order form's attachment limits (at most 5 files, 10 MiB each, 25 MiB in total). */
+export function evidenceFiles(files=[]) {
+  check(Array.isArray(files) && files.length<=5);
+  let total=0;
+  for(const file of files) {
+    check(file instanceof File && validFileName(file.name));
+    check(file.size<=10*mib && (total+=file.size)<=25*mib,413);
+  }
+  return files;
+}
+
 export function quoteInputs(data,upload=false) {
   const {brief,briefBytes,files=[],type='other'}=data;
   if(upload) check(typeof brief==='string' && brief.trim() && brief.length<=maxBriefLength);
@@ -71,8 +88,7 @@ export function quoteInputs(data,upload=false) {
     check(file.size<=10*mib && (total+=file.size)<=25*mib,413);
     if(!upload) check(Object.hasOwn(file,'size') && Object.keys(file).length===1);
     if(upload) {
-      check(typeof file.name==='string' && !/[\\/:\x00-\x1f]/.test(file.name) && file.name.length<=180
-        && extensions.includes(file.name.split('.').at(-1).toLowerCase()) && file.name.includes('.'));
+      check(validFileName(file.name));
     }
   }
   const preset=data.preset==='' ? null : data.preset;

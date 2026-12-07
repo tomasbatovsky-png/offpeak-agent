@@ -12,6 +12,12 @@ import { recordDelivery } from './pipeline.js';
 import { contactRedactor } from '../hub/src/leakscan.js';
 
 const week=7*86400000, stallMs=110*60000;
+/** The hub lists committed deliveries of the last 30 days on hello; after that a lost confirmation cannot arrive. */
+export const confirmDays=31;
+/** One lease's GitHub issue is gone. Only that lease fails; claims and other leases continue. */
+export class HubIssueMissing extends Error {
+  constructor() {super('Hub issue unavailable.');}
+}
 const unsettled=lease=>['active','pending','releasing','uploading'].includes(lease.status);
 /** Final delivered states the hub reports on hello: settled, refunded, or an unpaid preview that lapsed or was cancelled. */
 const finalDeliveryStates=['accepted','refunded','expired_unpaid','cancelled'];
@@ -163,7 +169,7 @@ async function reconcile(deps,client,lease) {
       if (lease.pending.legacyEndedAt!=null) {
         // An older runner could have failed the issue on lease loss. Preserve that hold until the owner changes it.
         const issue=await gh.getIssue(lease.issue);
-        if (!issue) throw new Error('Hub issue unavailable.');
+        if (!issue) throw new HubIssueMissing();
         if (!['op:approved','op:working','op:review','op:delivered'].includes(stateOf(issue))) return await expire();
       }
       if (lease.deadline<=+now()+10*60000) {
@@ -175,7 +181,7 @@ async function reconcile(deps,client,lease) {
     }
     await replaceLegacyBody(deps,lease);
     const issue=await gh.getIssue(lease.issue);
-    if (!issue) throw new Error('Hub issue unavailable.');
+    if (!issue) throw new HubIssueMissing();
     const state=stateOf(issue);
     if (['op:failed','op:rejected'].includes(state)) {
       await release(deps,client,lease);
@@ -286,6 +292,12 @@ export async function syncHub(deps,{claim=true}={}) {
       update(store,lease.id,{status:'uploading'});
     } else if(lease.status==='uploading' && !lease.confirmPending && +now()>=lease.deadline+(lease.maxLeaseHours ?? 6)*3600000) {
       update(store,lease.id,{confirmPending:true});
+    } else if(lease.status==='confirming' && lease.confirmPending && lease.finalAt==null) {
+      update(store,lease.id,{finalAt:+now()});
+    } else if(lease.status==='confirming' && lease.confirmPending && +now()-lease.finalAt>confirmDays*86400000) {
+      // A lost final replay rests in `confirming`; stop asking once the hub can no longer report the delivery.
+      update(store,lease.id,{confirmPending:undefined,confirmAbandonedAt:+now()});
+      log('Hub task '+lease.id+': the hub did not confirm this delivery within '+confirmDays+' days. Ask the operator whether it arrived.');
     }
   }
   if(!sellerOnDuty(deps)) {
@@ -334,7 +346,7 @@ export async function syncHub(deps,{claim=true}={}) {
     const brief=typeof lease.originalBrief==='string'?lease.originalBrief:'';
     const message=contactRedactor(brief,{omitBrief:true})(err.message);
     log('Hub task '+lease.id+': '+message);
-    if (!(err instanceof InvalidHubTask || err instanceof Withheld || err instanceof HubTaskFileError || err instanceof HubConflict)) {
+    if (!(err instanceof InvalidHubTask || err instanceof Withheld || err instanceof HubTaskFileError || err instanceof HubConflict || err instanceof HubIssueMissing)) {
       globalError??=new Error(message);
     }
   }

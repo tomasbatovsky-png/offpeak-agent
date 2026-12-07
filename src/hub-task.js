@@ -243,7 +243,7 @@ export function delivery(deps,lease) {
   const recorded=lease.upload ? lease.upload.previewSha256 ?? null : undefined;
   let preview=(recorded===undefined ? lease.preview : recorded) ? previewBytes(deps,lease,check) : null;
   // A first send leaves the preview out when it would not fit an older hub's request cap.
-  if(preview && recorded===undefined && !legacyUploadFits(bytes.length,preview.length,verify.length+tokens.length)) preview=null;
+  if(preview && recorded===undefined && !legacyUploadFits(bytes.length,preview.length,Buffer.byteLength(verify)+Buffer.byteLength(tokens))) preview=null;
   const previewSha256=preview && createHash('sha256').update(preview).digest('hex');
   if(recorded!==undefined) requireValue((previewSha256 || null)===recorded);
   if(preview) {
