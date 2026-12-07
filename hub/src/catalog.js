@@ -118,3 +118,14 @@ export const catalog = Object.freeze([
     template:'Compare [three offers] using [criteria]. Cite the sources and explain your choice for [need]. Return a table in comparison.md.'
   })
 ]);
+
+/** Share of a preset's profile used as the placeholder `revision` profile. */
+export const revisionShare = 0.15;
+
+/** The catalogue profile `revision`: one light revision (one execute call with minimal context and a short verify,
+ * no triage or plan) per preset. UNMEASURED placeholder (n:0): 15 % of the preset's profile. Run
+ * scripts/revision-eval.mjs and replace these values with its measurements before enabling revisions (spec §13.11). */
+export const revisionProfiles = Object.freeze(Object.fromEntries(catalog.map(({id,tokens}) => [id, Object.freeze({
+  input:Math.round(tokens.input*revisionShare), cached:Math.round(tokens.cached*revisionShare),
+  output:Math.round(tokens.output*revisionShare), n:0, measured:false
+})])));

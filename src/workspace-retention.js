@@ -3,7 +3,7 @@ import path from 'node:path';
 import { taskEntry } from './workspace.js';
 import { hubArchivePath, hubPreviewPath } from './hub-task.js';
 
-const finalDelivery = new Set(['settled','accepted','refunded','quarantined']);
+const finalDelivery = new Set(['settled','accepted','refunded','expired_unpaid','cancelled','quarantined']);
 const terminal = new Set(['delivered','released','failed','ended','expired','confirming',...finalDelivery]);
 
 function checkDirectory(dir) {

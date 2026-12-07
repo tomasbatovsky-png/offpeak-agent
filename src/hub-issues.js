@@ -2,7 +2,7 @@ import {GhError} from './github.js';
 import {InvalidHubTask} from './hub-client.js';
 
 const METADATA_ONLY_SINCE=Date.parse('2026-12-06T15:36:23Z');
-const finalLeaseStates=new Set(['accepted','refunded','settled','released','quarantined']);
+const finalLeaseStates=new Set(['accepted','refunded','expired_unpaid','cancelled','settled','released','quarantined']);
 export const missingIssue=err=>err instanceof GhError && /could not resolve to an? (?:issue|node)|issue.*not found|\bHTTP 404\b|^not found$/i.test(err.message);
 const deniedDeletion=err=>err instanceof GhError && /\b403\b|must have admin|admin(?:istrator)? (?:rights|permissions?) (?:are )?required|forbidden|resource not accessible|correct permissions|DeleteIssue/i.test(err.message);
 

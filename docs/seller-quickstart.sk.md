@@ -38,6 +38,8 @@ hub:
   url: "https://hub.offpeakwork.com"
   tokenEnv: OFFPEAK_HUB_TOKEN
   termsVersion: ""  # Vyplňte verziu podmienok, ktorú ste si prečítali a prijali.
+  acceptPreviewFirst: true  # false: nepreberať malé úlohy s platbou po náhľade (zaplatené len vtedy, ak kupujúci zaplatí)
+  acceptFreeRevisions: false  # true: preberať aj úpravy zdarma k úlohám iných riešiteľov po ich 2-hodinovej prednosti (bez odmeny)
 runner:
   dryRun: false
   maxTasksPerPass: 1

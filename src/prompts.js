@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 /** Perform one substitution pass so placeholders inside customer text remain literal. */
 export function render(templateName, vars) {
-  if (!['triage', 'plan', 'execute', 'verify'].includes(templateName)) throw new Error('Unknown template');
+  if (!['triage', 'plan', 'execute', 'verify', 'revise', 'verify-revision'].includes(templateName)) throw new Error('Unknown template');
   const template = fs.readFileSync(new URL('../prompts/' + templateName + '.md', import.meta.url), 'utf8');
   return template.replace(/{{([A-Z_]+)}}/g, (_, key) => {
     if (!Object.hasOwn(vars, key)) throw new Error('Missing template variable ' + key);

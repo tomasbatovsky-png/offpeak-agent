@@ -13,7 +13,7 @@ import { previewLimits } from '../hub/src/preview-rules.js';
  * @typedef {object} Config
  * @property {{repo:string, ghCommand:string}} github
  * @property {{root:string,retentionDays:number}} workspace
- * @property {{url:string,tokenEnv:string,termsVersion:string}} hub
+ * @property {{url:string,tokenEnv:string,termsVersion:string,acceptPreviewFirst:boolean,acceptFreeRevisions:boolean}} hub
  * @property {{screenshots:'auto'|'off',browserPath:string,maxBytes:number}} preview
  * @property {{maxTasksPerPass:number, maxFixRounds:number, agentTimeoutMinutes:number, triageIgnoresWindows:boolean, dryRun:boolean, autoDeliver:{enabled:boolean,minConfidence:number}, budget:{maxAgentCallsPerTask:number,maxAgentMinutesPerTask:number,maxAgentCallsPerDay:number}}} runner
  * @property {{currency:string, sizes:Record<string,number>, rushMultiplier:number, creditPacks:{pay:number,credit:number}[], autoApproveFromCredit:boolean, apiRates:Record<string,{input:number,cachedInput:number,output:number}>}} pricing
@@ -117,8 +117,10 @@ export function loadConfig(file, repoDir = REPO_DIR) {
   const cfg = merge(defaults, input ?? {});
   const errors = [];
   const check = (ok, field) => { if (!ok) errors.push('Invalid ' + field); };
-  check(record(cfg.hub) && Object.keys(cfg.hub).every(k=>['url','tokenEnv','termsVersion'].includes(k)), 'hub');
+  check(record(cfg.hub) && Object.keys(cfg.hub).every(k=>['url','tokenEnv','termsVersion','acceptPreviewFirst','acceptFreeRevisions'].includes(k)), 'hub');
   check(validTermsVersion(cfg.hub?.termsVersion) || cfg.hub?.termsVersion==='','hub.termsVersion');
+  check(typeof cfg.hub?.acceptPreviewFirst==='boolean','hub.acceptPreviewFirst');
+  check(typeof cfg.hub?.acceptFreeRevisions==='boolean','hub.acceptFreeRevisions');
   const preview=cfg.preview;
   check(record(preview) && Object.keys(preview).every(k=>['screenshots','browserPath','maxBytes'].includes(k)),'preview');
   check(['auto','off'].includes(preview?.screenshots),'preview.screenshots');

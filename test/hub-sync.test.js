@@ -755,6 +755,8 @@ test('a fresh probe permits a private, wrapped claim; attachments stay local and
   assert.equal(issue.body,['Hub task: hub-1','Type: document','Size: S','Tier: weekend',
     'Deadline: '+new Date(+d.now()+7200000).toISOString()].join('\n'));
   assert.equal(calls[0].body.termsVersion,'v1');
+  // Preview-first work is accepted by default; the hub filters it before granting a lease when declined.
+  assert.deepEqual(calls.find(c=>c.url.endsWith('/claim')).body,{maxTasks:1,acceptPreviewFirst:true,acceptFreeRevisions:false});
   assert.equal(fs.readFileSync(path.join(d.cfg.workspace.root,'1','inputs','source.txt'),'utf8'),contents);
   assert.equal(d.store.loadState().hubTasks['hub-1'].issue,1);
   assert.equal(d.store.loadState().hubTasks['hub-1'].preset,'summary');
@@ -1177,6 +1179,30 @@ test('a capped upload waits off duty and retains confirmation across inconclusiv
   assert.equal(lease().status,'delivered');
   assert.equal(d.issue().state,'CLOSED');assert.equal(d.ledger('delivered').length,1);
   assert.ok(!calls.some(c=>c.url.endsWith('/result')));
+});
+
+test('a seller who declines preview-first work says so in every claim',async t=>{
+  const {d,calls,sync}=await setup(t);
+  d.cfg.hub.acceptPreviewFirst=false;
+  assert.equal(await sync(),0);
+  assert.equal(calls.find(c=>c.url.endsWith('/claim')).body.acceptPreviewFirst,false);
+});
+
+test('a seller who takes other sellers’ free revisions says so in every claim; the default declines',async t=>{
+  const {d,calls,sync}=await setup(t);
+  d.cfg.hub.acceptFreeRevisions=true;
+  assert.equal(await sync(),0);
+  assert.equal(calls.find(c=>c.url.endsWith('/claim')).body.acceptFreeRevisions,true);
+});
+
+for(const status of ['expired_unpaid','cancelled']) test('an unpaid preview that ends as '+status+' is final: the lease closes without payment',async t=>{
+  const {d,sync,replies}=await localResult(t);
+  d.store.updateState(s=>Object.assign(s.hubTasks['hub-1'],{status:'expired',confirmPending:true,deadline:0,finalAt:0}));
+  replies.hello={body:{finalDeliveries:[{id:'hub-1',status}]}};
+  replies.result='disconnect';
+  assert.equal(await sync(),0);
+  assert.equal(d.store.loadState().hubTasks['hub-1'].status,status);
+  assert.equal(d.issue().state,'CLOSED');
 });
 
 test('a legacy pending confirmation survives empty hello replies and records an eventual receipt',async t=>{

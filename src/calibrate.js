@@ -37,7 +37,8 @@ export function calibrate(ledger, {pairedOnly = false} = {}) {
   for (const [taskId,entries] of Map.groupBy(ledger,e=>e.taskId ?? ids.get(e.issue) ?? e.issue)) {
     if (taskId==null) continue;
     const calls=entries.filter(e=>e.kind==='agent');
-    if (!calls.length) continue;
+    // A light revision (hub R8) is measured against its own `revision` profile, not the preset's.
+    if (!calls.length || calls.some(e=>e.revision===true)) continue;
     const preset=entries.findLast(e=>typeof e.preset==='string' && e.preset)?.preset ?? null;
     const entry=catalog.find(p=>p.id===preset);
     const type=entry?.type ?? entries.findLast(e=>e.type && Object.hasOwn(defaults.multipliers,e.type))?.type ?? 'other';

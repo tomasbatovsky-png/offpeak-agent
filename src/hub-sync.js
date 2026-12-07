@@ -13,6 +13,8 @@ import { contactRedactor } from '../hub/src/leakscan.js';
 
 const week=7*86400000, stallMs=110*60000;
 const unsettled=lease=>['active','pending','releasing','uploading'].includes(lease.status);
+/** Final delivered states the hub reports on hello: settled, refunded, or an unpaid preview that lapsed or was cancelled. */
+const finalDeliveryStates=['accepted','refunded','expired_unpaid','cancelled'];
 const route=(id,action)=>'tasks/'+encodeURIComponent(id)+'/'+action;
 
 const capacityWindow=({cfg,now})=>cfg.roles.execute.some(name=>cfg.providers[name]?.enabled && activeWindow(cfg.providers[name],now()));
@@ -69,7 +71,7 @@ function update(store,id,patch) {
 
 function expiredLease(lease,ts) {
   const endedAt=lease.pending?.legacyEndedAt;
-  return {status:endedAt==null?'expired':'ended',originalBrief:undefined,brief:undefined,
+  return {status:endedAt==null?'expired':'ended',originalBrief:undefined,brief:undefined,rootCriteria:undefined,
     pending:undefined,upload:undefined,confirmPending:undefined,finalAt:endedAt ?? lease.finalAt ?? ts};
 }
 
@@ -81,6 +83,7 @@ function forgetBriefs(store,expiredBy) {
       if(lease.pending) delete lease.pending.body;
       delete lease.brief;
       delete lease.originalBrief;
+      delete lease.rootCriteria;
     }
   });
 }
@@ -112,7 +115,7 @@ async function release(deps,client,lease,holdPending=lease.holdPending) {
   update(deps.store,lease.id,{status:'releasing',pending:undefined,upload:undefined,holdPending});
   try { await client.post(route(lease.id,'release')); }
   catch (err) { if (!(err instanceof HubConflict)) throw err; }
-  update(deps.store,lease.id,{status:'released',originalBrief:undefined,finalAt:lease.finalAt ?? +deps.now()});
+  update(deps.store,lease.id,{status:'released',originalBrief:undefined,rootCriteria:undefined,finalAt:lease.finalAt ?? +deps.now()});
   if (holdPending) await finishHold(deps,lease);
 }
 
@@ -134,7 +137,7 @@ async function upload(deps,client,lease,save) {
       throw err;
     }
   }
-  save({status:'delivered',originalBrief:undefined,upload:undefined,confirmPending:undefined,finishPending:true,finalAt:+deps.now()});
+  save({status:'delivered',originalBrief:undefined,rootCriteria:undefined,upload:undefined,confirmPending:undefined,finishPending:true,finalAt:+deps.now()});
 }
 
 async function reconcile(deps,client,lease) {
@@ -244,7 +247,8 @@ async function sellerHello(client,store,hello,now) {
     response=await client.post('hello',{...hello,priorTasks});
     if (response.token) return response;
     const recorded=Array.isArray(response.finalDeliveries);
-    const final=new Map((recorded?response.finalDeliveries:[]).filter(row=>['accepted','refunded'].includes(row?.status))
+    // An unpaid preview that lapsed or was cancelled is final too: no payment, the same cleanup as a refund.
+    const final=new Map((recorded?response.finalDeliveries:[]).filter(row=>finalDeliveryStates.includes(row?.status))
       .map(row=>[row.id,row.status]));
     const committed=new Set(Array.isArray(response.committedDeliveries)?response.committedDeliveries:[]);
     if (batch.some(([id,lease])=>recorded && !lease.claimHistoryRecorded || final.has(id) || lease.confirmPending && committed.has(id))) {
@@ -259,6 +263,7 @@ async function sellerHello(client,store,hello,now) {
             delete lease.confirmPending;
             delete lease.upload;
             delete lease.originalBrief;
+            delete lease.rootCriteria;
           } else if (lease.status==='delivered' && final.has(id)) {
             lease.status=final.get(id);
           }
@@ -354,7 +359,9 @@ export async function syncHub(deps,{claim=true}={}) {
   const maxTasks=cfg.runner.maxTasksPerPass-active;
   const exclude=Object.keys(cfg.providers).filter(n=>!hello.providers.includes(n));
   if (response.status==='restricted' || response.termsRequired || !cfg.hub.termsVersion || !claim || leaseEnded || !hello.probe.ok || maxTasks<=0 || !pickProvider('execute',cfg,state,now(),{exclude,env:deps.env})) return failed;
-  const claimed=await client.post('claim',{maxTasks});
+  // Preview-first jobs are paid only if the buyer pays; the hub filters them out before any lease when declined.
+  // Free revisions of other sellers' jobs are unpaid (seller terms 4.13); the hub offers them only on opt-in.
+  const claimed=await client.post('claim',{maxTasks,acceptPreviewFirst:cfg.hub.acceptPreviewFirst!==false,acceptFreeRevisions:cfg.hub.acceptFreeRevisions===true});
   const claimNotice=sellerNotice(claimed);
   if (claimNotice && claimNotice!==notice) log(claimNotice);
   if (claimed.status==='restricted' || claimed.termsRequired) return failed;

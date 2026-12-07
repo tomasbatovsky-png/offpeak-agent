@@ -68,6 +68,8 @@ export function agents(deps, force, express = false) {
         type:lease?.type ?? (role==='triage' ? result.json?.type : undefined),
         preset:lease?.preset ?? null,
         parentId:lease?.parentId ?? null,
+        // Light revisions have their own profile; calibration of the preset profiles leaves them out.
+        ...(lease?.kind==='revision'?{revision:true}:{}),
         size:lease?.size ?? (role==='triage' ? result.json?.size : undefined),
         bytes:lease ? lease.bytes ?? Buffer.byteLength(lease.originalBrief ?? '') : Buffer.byteLength(issue.body ?? ''),tier:lease?.tier ?? (express?'express':'weekend'),
         rateLimited: Boolean(result.rateLimited), durationMs: result.durationMs, ...meter,

@@ -105,6 +105,10 @@ test('hub terms are explicitly configured and workspace retention is between one
   for(const termsVersion of [null,23,' v1','v\n1']) {
     assert.throws(()=>config(t,{hub:{url,termsVersion}}),/hub\.termsVersion/);
   }
+  // Preview-first work (paid only if the buyer pays) is accepted unless the seller opts out.
+  assert.equal(config(t,{hub:{url}}).hub.acceptPreviewFirst,true);
+  assert.equal(config(t,{hub:{url,acceptPreviewFirst:false}}).hub.acceptPreviewFirst,false);
+  for(const acceptPreviewFirst of ['no',0,null]) assert.throws(()=>config(t,{hub:{url,acceptPreviewFirst}}),/hub\.acceptPreviewFirst/);
   const {root,retentionDays}=config(t).workspace;
   assert.equal(retentionDays,7);
   for(const retentionDays of [0,91,1.5,'7',null]) {

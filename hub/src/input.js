@@ -61,7 +61,7 @@ export function quoteInputs(data,upload=false) {
   const {brief,briefBytes,files=[],type='other'}=data;
   if(upload) check(typeof brief==='string' && brief.trim() && brief.length<=maxBriefLength);
   else {
-    check(Object.keys(data).every(k=>['briefBytes','files','type','preset','tier','parent','parentKey','csrf'].includes(k)));
+    check(Object.keys(data).every(k=>['briefBytes','files','type','preset','tier','parent','parentKey','revision','csrf'].includes(k)));
     check(Number.isSafeInteger(briefBytes) && briefBytes>0 && briefBytes<=60000);
   }
   check(Array.isArray(files) && files.length<=5);

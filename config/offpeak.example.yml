@@ -8,6 +8,8 @@ hub:
   url: ""
   tokenEnv: OFFPEAK_HUB_TOKEN
   termsVersion: ""  # After reading the seller terms, set the accepted version to enable new claims.
+  acceptPreviewFirst: true  # false skips small jobs paid only after the buyer sees a preview (paid only if the buyer pays)
+  acceptFreeRevisions: false  # true: also take free revisions of other sellers' jobs once their seller's 2-hour window has passed (unpaid)
 preview:
   screenshots: auto   # auto: screenshots with a local Chrome or Edge when one is found; off: never start a browser
   browserPath: ""     # optional full path to Chrome or Edge, overrides discovery

@@ -64,7 +64,17 @@ export function prepareClaim(task) {
   const preset=task.preset ?? null;
   requireValue(preset===null || catalog.some(p=>p.id===preset && p.type===type));
   requireValue(task.maxLeaseHours===undefined || Number.isSafeInteger(task.maxLeaseHours) && task.maxLeaseHours>0);
+  // A revision (hub R8) runs the light pipeline on the hub's copy of the previous result with the root's verified criteria.
+  const kind=task.kind ?? 'task';
+  requireValue(kind==='task' || kind==='revision');
+  const revision=kind==='revision' ? {revisionOf:task.revisionOf,revisionNo:task.revisionNo,rootCriteria:task.rootCriteria} : {};
+  if(kind==='revision') {
+    requireValue(typeof task.revisionOf==='string' && /^[\w-]{1,100}$/.test(task.revisionOf) && Number.isSafeInteger(task.revisionNo) && task.revisionNo>=1
+      && Array.isArray(task.rootCriteria) && task.rootCriteria.length<=20 && task.rootCriteria.every(c=>typeof c==='string' && c.length<=500)
+      && previousBytes>0);
+  }
   return {id,type,preset,size:task.size,tier,deadline,maxLeaseHours:task.maxLeaseHours,bytes:briefBytes+buyerBytes+previousBytes,parentId:task.parentId ?? null,
+    kind,...revision,
     originalBrief:task.originalBrief,status:'pending',pending:{...metadata,files}};
 }
 

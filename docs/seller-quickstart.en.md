@@ -38,6 +38,8 @@ hub:
   url: "https://hub.offpeakwork.com"
   tokenEnv: OFFPEAK_HUB_TOKEN
   termsVersion: ""  # Enter the version you have read and accepted.
+  acceptPreviewFirst: true  # false: skip small pay-after-preview jobs (paid only if the buyer pays)
+  acceptFreeRevisions: false  # true: also take free revisions of other sellers' jobs after their 2-hour priority (unpaid)
 runner:
   dryRun: false
   maxTasksPerPass: 1

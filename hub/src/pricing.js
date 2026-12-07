@@ -33,7 +33,30 @@ export function estimate({brief, briefBytes=typeof brief==='string'?Buffer.byteL
     return n + file.size;
   }, briefBytes);
   const size = bytes < 4096 ? 'S' : bytes < 65536 ? 'M' : 'L';
-  const estTokens = tokenEstimate(entry?.tokens, bytes, type, cfg);
+  return priced(tokenEstimate(entry?.tokens, bytes, type, cfg), {type,size,tier,preset}, cfg, discountPct);
+}
+
+/** Price a number of tokens (input + output, the unit of the revision allowance) with the same rules as
+ * `estimate`. The total splits into output by `outputShare` and the input into cached by `cachedShare`.
+ * @param {number} tokens
+ * @param {{type?: string, tier?: string, preset?: string|null}} task
+ * @param {typeof defaults} cfg
+ * @param {number} discountPct
+ */
+export function quoteTokens(tokens, {type = 'other', tier = 'weekend', preset = null}, cfg = defaults, discountPct = 0) {
+  const entry = catalog.find(p => p.id === preset);
+  // A preset that has left the catalogue (an older job) falls back to its job type.
+  if (!entry) preset = null;
+  type = entry?.type ?? type;
+  if (!Number.isSafeInteger(tokens) || tokens <= 0 || !Object.hasOwn(cfg.multipliers,type)) throw new RangeError('quote');
+  if (!['weekend', 'express'].includes(tier)) throw new RangeError('tier');
+  const output = Math.round(tokens * cfg.outputShare), input = tokens - output;
+  return priced({input, cached:Math.round(input * cfg.cachedShare), output}, {type,size:'S',tier,preset}, cfg, discountPct);
+}
+
+/** The price rules shared by byte estimates and token quotes: API-equivalent USD, factor, floor, cap,
+ * express multiplier and discount. */
+function priced(estTokens, {type,size,tier,preset}, cfg, discountPct) {
   const {input, cached, output} = estTokens;
   const estApiUsd = ((input-cached)*cfg.rates.input + cached*cfg.rates.cached + output*cfg.rates.output)/1e6;
   const equivalent = estApiUsd * cfg.fx * 100;
