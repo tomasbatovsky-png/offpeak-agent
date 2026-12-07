@@ -5,7 +5,8 @@ import {previewLimits} from './preview-rules.js';
 export const extensions='txt md csv tsv json xml html css js svg docx xlsx pdf png jpg'.split(' ');
 export const previousResult='previous-result.zip';
 export const maxBriefLength=20000;
-export const limitFor=path=>path==='/tasks' || /^\/t\/[\w-]+\/complaint$/.test(path) ? 25*mib+128*1024 :
+// The sign-in form can carry the order draft (R10): a brief of 20,000 characters, percent-encoded, plus the answers.
+export const limitFor=path=>path==='/tasks' || /^\/t\/[\w-]+\/complaint$/.test(path) ? 25*mib+128*1024 : path==='/login' ? 256*1024 :
   /^\/api\/seller\/tasks\/[\w-]+\/result$/.test(path) ? 50*mib+previewLimits.total+128*1024 : 64*1024;
 
 /** Bodies over 1 MiB in flight per pool. Buyers and sellers have separate pools (R9), so a burst of buyer uploads
@@ -42,7 +43,7 @@ export async function fields(req,bytes) {
   }
   check(/^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(type),415);
   const data=Object.create(null), files=[];
-  const order=new URL(req.url).pathname==='/tasks';
+  const order=['/tasks','/login'].includes(new URL(req.url).pathname);
   const form=await new Response(bytes,{headers:{'content-type':type}}).formData();
   for(const [name,value] of form) {
     if(name==='files') {if(value.name || value.size) files.push(value);}
