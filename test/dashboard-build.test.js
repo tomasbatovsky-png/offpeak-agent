@@ -125,7 +125,7 @@ test('all page renderers produce demo HTML without needing a DOM', async () => {
   assert.match(VIEWS.prehlad().html, /ukážkové/i);
   assert.match(VIEWS.nastavenia().html, /Automatické doručenie/);
   demo.money.coverageThisMonth = null;
-  assert.match(VIEWS.prehlad().html, /Nezadané.*doplň subscriptions v configu/is);
+  assert.match(VIEWS.prehlad().html, /Nezadané.*doplňte subscriptions v configu/is);
   assert.equal(NAVB.ulohy(), demo.tasks.filter(t => ['review', 'quoted', 'failed'].includes(t.state) || t.flags.includes('needs-human')).length);
 });
 

@@ -39,7 +39,7 @@ VIEWS.prehlad = () => {
   return { title: 'Prehľad', sub: new Date(S.data.generatedAt).toLocaleDateString('sk-SK',
     { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
     html: '<div class="figures">' + metrics.map(kpi).join('') + swCoverage() + '</div><div class="grid overview-pair">'
-    + card({ t: 'Čaká na teba', act: '<span class="num section-count">' + fmt.n(NAVB.ulohy()) + '</span>', p0: true, body: ovwQueue() })
+    + card({ t: 'Čaká na vás', act: '<span class="num section-count">' + fmt.n(NAVB.ulohy()) + '</span>', p0: true, body: ovwQueue() })
     + card({ t: 'Kapacita teraz', ic: 'target', act: btn('', '', { href: '#kapacita', ic: 'arrow', tip: 'Poskytovatelia', v: 'ghost', sz: 'sm' }),
       p0: true, body: ovwCapacity() }) + '</div><div class="grid overview-pair start">'
     + card({ t: 'Zárobky po mesiacoch', ic: 'chart', body: swMonthChart() })

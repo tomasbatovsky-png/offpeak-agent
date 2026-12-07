@@ -8,9 +8,36 @@ export function withoutEnv(env, ...names) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !excluded.includes(name.toUpperCase())));
 }
 
-/** The hub bearer is reserved for the bridge, including when its variable name is customized. */
+/** The desktop app's per-launch dashboard token (see src/cli.js dashboard). */
+export const DASHBOARD_TOKEN_ENV = 'OFFPEAK_DASHBOARD_TOKEN';
+
+/** The hub bearer is reserved for the bridge, including when its variable name is customized.
+ * The desktop dashboard token never leaves the agent either. */
 export function childEnv(cfg, env = process.env, ...otherSecrets) {
-  return withoutEnv(env, cfg.hub?.tokenEnv ?? 'OFFPEAK_HUB_TOKEN', ...otherSecrets);
+  // ELECTRON_RUN_AS_NODE starts the desktop app's agent; an Electron-based tool must not inherit it.
+  return withoutEnv(env, cfg.hub?.tokenEnv ?? 'OFFPEAK_HUB_TOKEN', DASHBOARD_TOKEN_ENV, 'ELECTRON_RUN_AS_NODE', ...otherSecrets);
+}
+
+// Children of runProcess that are still running, so a stopped agent can stop them too.
+const active = new Set();
+
+/** Track a child started elsewhere (the desktop dashboard's run-once pass) until it exits. */
+export function trackChild(child) {
+  const entry = { child, group: false };
+  active.add(entry);
+  child.once?.('exit', () => active.delete(entry));
+  child.once?.('error', () => active.delete(entry));
+}
+
+/** Stop every running child: a process group with SIGKILL, a plain child with SIGTERM so it can clean up. */
+export function stopActiveProcesses(killProcess = process.kill) {
+  for (const { child, group } of active) {
+    if (group && Number.isInteger(child.pid)) {
+      try { killProcess(-child.pid, 'SIGKILL'); continue; }
+      catch { /* The group is gone; signal the child below. */ }
+    }
+    try { child.kill('SIGTERM'); } catch { /* Already exited. */ }
+  }
 }
 
 // cross-spawn searches the child's cwd first on Windows. Resolve the owner's
@@ -42,10 +69,11 @@ export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env, process
   platform = process.platform, killProcess = process.kill) {
   const group = processGroup && platform !== 'win32';
   return new Promise(resolve => {
-    let child, timer, timedOut = false;
+    let child, timer, timedOut = false, entry;
     const stdout = [], stderr = [];
     function finish(code, diagnostic = '') {
       clearTimeout(timer);
+      active.delete(entry);
       if (timedOut) diagnostic = 'Process timeout';
       resolve({ code: timedOut ? 1 : code ?? 1, stdout: Buffer.concat(stdout).toString(),
         ...(timedOut && { timedOut: true }), stderr: [Buffer.concat(stderr).toString(), diagnostic].filter(Boolean).join('\n') });
@@ -54,6 +82,8 @@ export function runProcess(cmd, args, { input = '', cwd, timeoutMs, env, process
       const program = executable(cmd, env);
       const childEnv = process.platform === 'win32' ? { ...(env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' } : env;
       child = spawnChild(program, args, { cwd, env: childEnv, shell: false, windowsHide: true, stdio: 'pipe', detached: group });
+      entry = { child, group };
+      active.add(entry);
       child.stdout.on('data', chunk => stdout.push(chunk));
       child.stderr.on('data', chunk => stderr.push(chunk));
       child.once('error', err => finish(1, err.message));

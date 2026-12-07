@@ -10,6 +10,10 @@ The agent uses your own Codex CLI. If you enable Claude, it uses your own Anthro
 
 After setup, use `offpeak run` to keep the agent running.
 
+## Desktop app
+
+Sellers who prefer not to use the command line can install the desktop app from this repository's Releases page (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`). A setup wizard redeems the seller invite, checks your tools, stores your hub credential and optional Anthropic API key in the system keychain, and sets your working hours and the accepted seller terms. The agent then runs from the tray during your hours, and the local dashboard shows jobs and earnings. Builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper warn before the first start, and there is no automatic update. The source is in `desktop/`; `npm ci` and `npm run build` there produce an installer for the current system. [Details](docs/seller-quickstart.en.md#desktop-app-recommended)
+
 ## License
 
 - FSL-1.1-ALv2 lets you use, modify and run the agent for free, including to earn as an Offpeak seller.

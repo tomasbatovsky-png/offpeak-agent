@@ -1,5 +1,17 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
+
+const host = hostname();
+// Release functions of locks this process holds, so a signal handler can free them before exiting.
+const ownedReleases = new Set();
+
+/** Free every lock this process still holds (SIGTERM/SIGINT/SIGHUP). */
+export function releaseOwnedLocks() {
+  for (const release of [...ownedReleases]) {
+    try { release(); } catch { /* Exiting anyway; a lock someone else took is not ours to remove. */ }
+  }
+}
 
 export class LockedError extends Error {
   constructor() { super('Offpeak already holds the run lock'); }
@@ -41,13 +53,17 @@ function claim(file, data) {
 
 export function fileLock(file, now, alive = pidAlive) {
   let owned;
+  // A dead owner on this computer cannot hold the lock any more, so it is free at once. Process IDs are only
+  // meaningful on the computer that wrote them: other or unknown hosts (a shared folder, older agents) keep the time rule.
+  // A reused PID makes a dead owner look alive, which only delays reclaiming; it never frees a live owner's lock.
   function stale(owner, minutes) {
-    return Number.isInteger(owner?.pid) && owner.pid > 0
-      && +now() - Date.parse(owner.heartbeatAt ?? owner.startedAt) > (minutes + 15) * 60000 && !alive(owner.pid);
+    if (!Number.isInteger(owner?.pid) || owner.pid <= 0) return false;
+    if (owner.host === host && owner.pid !== process.pid && !alive(owner.pid)) return true;
+    return +now() - Date.parse(owner.heartbeatAt ?? owner.startedAt) > (minutes + 15) * 60000 && !alive(owner.pid);
   }
   function acquire(minutes = 40) {
     const ts = now().toISOString();
-    const owner = { pid: process.pid, startedAt: ts, heartbeatAt: ts, token: randomUUID() };
+    const owner = { pid: process.pid, host, startedAt: ts, heartbeatAt: ts, token: randomUUID() };
     const data = JSON.stringify(owner);
     function take(target) {
       while (!claim(target, data)) {
@@ -68,10 +84,14 @@ export function fileLock(file, now, alive = pidAlive) {
     }
     take(file);
     owned = owner;
-    return () => {
-      if (JSON.parse(read(file))?.token === owner.token) fs.unlinkSync(file);
+    const release = () => {
+      ownedReleases.delete(release);
+      const current = read(file);
+      if (current !== null && JSON.parse(current)?.token === owner.token) fs.unlinkSync(file);
       if (owned === owner) owned = null;
     };
+    ownedReleases.add(release);
+    return release;
   }
   function heartbeat() {
     if (!owned) return;

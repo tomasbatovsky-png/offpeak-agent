@@ -11,7 +11,8 @@ import { createStore } from './store.js';
 import { GhCli } from './github.js';
 import { GitDelivery } from './git.js';
 import { LABEL_DEFS, transition } from './labels.js';
-import { childEnv, runProcess } from './proc.js';
+import { childEnv, DASHBOARD_TOKEN_ENV, runProcess } from './proc.js';
+import { installStopHandlers } from './signals.js';
 import { createProviders } from './providers/index.js';
 import { dryRunPorts } from './preview.js';
 import { runLoop, runOnce } from './runner.js';
@@ -136,10 +137,17 @@ export async function main(argv, ctx = {}) {
       case 'doctor':
         if (values.probe && deps.cfg.runner.dryRun) throw new Error('Živá sonda vyžaduje vypnutý dry-run.');
         return await doctor(deps, values.probe);
-      case 'dashboard':
-        if (!ctx.cfg) deps.reload = () => dependencies(ctx, false, log);
-        await startDashboard(deps, {port:integer(values.port ?? '4777'), open:values.open});
+      case 'dashboard': {
+        // The desktop app passes a per-launch token by environment and adds it as a header to its own requests.
+        const token = (ctx.env ?? process.env)[DASHBOARD_TOKEN_ENV];
+        if (token !== undefined && !/^[a-f0-9]{48,128}$/.test(token)) throw new Error('Invalid ' + DASHBOARD_TOKEN_ENV + '.');
+        const attachedRunOnce = token !== undefined;
+        deps.attachedRunOnce = attachedRunOnce;
+        if (!ctx.cfg) deps.reload = () => ({ ...dependencies(ctx, false, log), attachedRunOnce });
+        await startDashboard(deps, {port:integer(values.port ?? '4777'), open:values.open,
+          ...(token !== undefined && {token, requirePageToken:true})});
         break;
+      }
       case 'setup':
         await gh.ensureLabels(LABEL_DEFS);
         if (!deps.preview) log('Labely sú pripravené.');
@@ -177,5 +185,6 @@ export async function main(argv, ctx = {}) {
 }
 
 if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  installStopHandlers();
   process.exitCode = await main(process.argv.slice(2));
 }

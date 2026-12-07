@@ -189,3 +189,14 @@ test('rejects an oversized declared length before waiting for its payload', asyn
   assert.equal(status, 413);
   assert.deepEqual(actions, []);
 });
+
+test('desktop mode requires the launch token for the page itself, sent as a header and never in the URL', async t => {
+  const { send, auth } = await fixture(t, { requirePageToken: true });
+  assert.equal((await send('/')).status, 403);
+  assert.equal((await send('/', 'GET', { 'X-Offpeak-Token': 'incorrect' })).status, 403);
+  assert.equal((await send('/?token=' + token)).status, 403);
+  const page = await send('/', 'GET', auth);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /SW_TOKEN = 'dashboard-test-token'/);
+  assert.equal((await send('/api/state', 'GET', auth)).status, 200);
+});

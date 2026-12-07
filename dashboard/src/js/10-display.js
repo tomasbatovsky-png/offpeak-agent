@@ -86,7 +86,7 @@ function swCoverage() {
   const percent = coverageThisMonth == null ? null : 100 * coverageThisMonth;
   return kpi({ l: 'Pokrytie predplatného', ic: 'euro', progress: percent,
     v: percent == null ? 'Nezadané' : fmt.pct(percent),
-    sub: percent == null ? 'doplň subscriptions v configu'
+    sub: percent == null ? 'doplňte subscriptions v configu'
       : (S.data.mode === 'demo' ? 'Ukážkové predplatné' : 'Mesačné predplatné') + ' ' + swMoney(subscriptionsMonthly) });
 }
 function swMonthChart() {

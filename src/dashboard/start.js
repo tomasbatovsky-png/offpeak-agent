@@ -7,7 +7,7 @@ import { createDashboardServer } from './server.js';
 
 const page = fileURLToPath(new URL('../../dashboard/dist/index.html',import.meta.url));
 
-export async function startDashboard(deps, {port = 4777, open = false, htmlPath = page} = {}) {
+export async function startDashboard(deps, {port = 4777, open = false, htmlPath = page, token, requirePageToken = false} = {}) {
   let html;
   try { html = await fs.readFile(htmlPath,'utf8'); }
   catch (err) {
@@ -26,7 +26,7 @@ export async function startDashboard(deps, {port = 4777, open = false, htmlPath 
       settings = key;
     }
   }
-  const server = createDashboardServer({html, log:deps.log,
+  const server = createDashboardServer({html, log:deps.log, ...(token && {token}), requirePageToken,
     getSnapshot:() => { refresh(); return getSnapshot(); },
     doAction:body => { refresh(); return doAction(body); }});
   server.listen(port);

@@ -3,14 +3,18 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { stateOf, transition } from '../labels.js';
 import { issueCredit } from '../customers.js';
+import { trackChild } from '../proc.js';
 
-export async function launch(cmd, args, spawn = spawnProcess) {
-  const child = spawn(cmd, args, {detached:true, stdio:'ignore', windowsHide:true, shell:false});
+/** `attached` (desktop app): the pass stays a child of the dashboard, so stopping the dashboard stops it too. */
+export async function launch(cmd, args, spawn = spawnProcess, attached = false) {
+  // Attached, its output joins the dashboard's, which the desktop app writes to its redacted log.
+  const child = spawn(cmd, args, {detached:!attached, stdio:attached ? ['ignore', 'inherit', 'inherit'] : 'ignore', windowsHide:true, shell:false});
+  if (attached) return trackChild(child);
   if (child.once) await once(child, 'spawn');
   child.unref();
 }
 
-export function createActions({ cfg, gh, store, spawn }, invalidate = () => {}) {
+export function createActions({ cfg, gh, store, spawn, attachedRunOnce = false }, invalidate = () => {}) {
   async function apply({action, issue:number, provider, customer, amount, pack}) {
     if (action === 'credit') {
       if (!Number.isFinite(amount) || Math.abs(amount) > 10000 || typeof pack !== 'boolean') throw new Error('Neplatná suma alebo balík.');
@@ -20,7 +24,7 @@ export function createActions({ cfg, gh, store, spawn }, invalidate = () => {}) 
     }
     if (action === 'run-once') {
       if (store.isLocked(cfg.runner.agentTimeoutMinutes)) throw new Error('Kolo už prebieha.');
-      await launch(process.execPath, [fileURLToPath(new URL('../cli.js',import.meta.url)), 'once'], spawn);
+      await launch(process.execPath, [fileURLToPath(new URL('../cli.js',import.meta.url)), 'once'], spawn, attachedRunOnce);
       return 'Kolo sa spúšťa.';
     }
     if (action === 'pause' || action === 'resume') {

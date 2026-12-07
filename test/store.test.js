@@ -27,6 +27,8 @@ test('atomic state, ordered JSONL ledger and stale lock ownership', t => {
   const lock = path.join(dir, 'run.lock');
   const owner = JSON.parse(fs.readFileSync(lock));
   assert.equal(owner.heartbeatAt, clock.toISOString());
+  // A dead owner on another computer (a shared state folder) is reclaimed only by time.
+  fs.writeFileSync(lock, JSON.stringify({ ...owner, host: 'other-computer' }));
   alive = false;
   clock = new Date(+clock + 55 * 60000);
   assert.throws(() => store.acquireLock(40), LockedError);

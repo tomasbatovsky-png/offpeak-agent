@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1024" height="1024">
+  <title>Offpeak</title>
+  <defs>
+    <mask id="cut">
+      <rect width="1000" height="1000" fill="#fff"/>
+      <circle cx="620" cy="410" r="250" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="60" y="60" width="880" height="880" rx="200" fill="#15181d"/>
+  <circle cx="500" cy="520" r="300" fill="#f2f2f2" mask="url(#cut)"/>
+  <circle cx="710" cy="300" r="35" fill="#f2f2f2"/>
+</svg>

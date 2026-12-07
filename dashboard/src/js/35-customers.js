@@ -21,7 +21,7 @@ ACT['customer-credit'] = el => {
 ACT['customer-save'] = async el => {
   const amount = $('#credit-amount').valueAsNumber;
   if (!Number.isFinite(amount) || Math.abs(amount) > 10000) {
-    fieldMsg('credit-amount', 'Zadaj sumu od -10 000 do 10 000.', 'err');
+    fieldMsg('credit-amount', 'Zadajte sumu od -10 000 do 10 000.', 'err');
     return;
   }
   const dialog = modal.el();

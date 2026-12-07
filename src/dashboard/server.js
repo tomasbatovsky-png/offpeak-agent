@@ -64,10 +64,12 @@ async function validAction(body, getSnapshot) {
 
 /**
  * Create an unbound local dashboard. The caller owns listen() and close().
- * @param {{getSnapshot: Function, doAction: Function, html: string, token?: string, log?: Function}} options
+ * `requirePageToken` (desktop app): the page itself also needs the token header, which the app adds to its own requests.
+ * @param {{getSnapshot: Function, doAction: Function, html: string, token?: string, requirePageToken?: boolean, log?: Function}} options
  * @returns {import('node:http').Server}
  */
-export function createDashboardServer({ getSnapshot, doAction, html, token = randomBytes(24).toString('hex'), log }) {
+export function createDashboardServer({ getSnapshot, doAction, html, token = randomBytes(24).toString('hex'),
+  requirePageToken = false, log }) {
   const secret = Buffer.from(token);
   if (!secret.length) throw new TypeError('Prázdny token.');
   const literal = JSON.stringify(token).slice(1, -1).replaceAll("'", '\\u0027').replaceAll('<', '\\u003c');
@@ -84,7 +86,7 @@ export function createDashboardServer({ getSnapshot, doAction, html, token = ran
       if (req.method === 'POST' && origin !== undefined && !hosts.some(h => origin === 'http://' + h)) {
         return fail(res, 403, 'Nepovolený pôvod požiadavky.');
       }
-      if (req.url.startsWith('/api/') && !authorized(req.headers['x-offpeak-token'], secret)) {
+      if ((requirePageToken || req.url.startsWith('/api/')) && !authorized(req.headers['x-offpeak-token'], secret)) {
         return fail(res, 403, 'Neplatný token.');
       }
       if (req.method === 'GET' && req.url === '/') {

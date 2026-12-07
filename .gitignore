@@ -10,3 +10,5 @@ dashboard/_ref/
 *.dmp
 .offpeak-export-manifest.json
 .offpeak-export-tmp/
+desktop/dist/
+desktop/staging/
